@@ -3,3 +3,6 @@ data/*.db-wal
 data/*.db.bak-*
 *.log
 _tmp/
+data/__pycache__/
+data/backups/
+
