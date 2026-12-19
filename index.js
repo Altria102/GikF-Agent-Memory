@@ -276,6 +276,9 @@ async function embedText(cfg, text) {
 
 // --------------------------------------------------------------- rows ------
 
+const LIST_COLUMNS = 'id, content, scope, folder, tags, importance, pinned, source, created_at, hits, updated_at, merged_from, source_path';
+const LIST_COLUMNS_E = 'e.id, e.content, e.scope, e.folder, e.tags, e.importance, e.pinned, e.source, e.created_at, e.hits, e.updated_at, e.merged_from, e.source_path';
+
 function mapRow(row) {
   return {
     id: row.id,
@@ -288,11 +291,11 @@ function mapRow(row) {
     source: row.source ?? '',
     createdAt: row.created_at ?? '',
     hits: row.hits ?? 0,
+    mergedFrom: row.merged_from ?? '',
+    sourcePath: row.source_path ?? '',
+    updatedAt: row.updated_at ?? row.created_at ?? '',
   };
 }
-
-const LIST_COLUMNS = 'id, content, scope, folder, tags, importance, pinned, source, created_at, hits';
-const LIST_COLUMNS_E = 'e.id, e.content, e.scope, e.folder, e.tags, e.importance, e.pinned, e.source, e.created_at, e.hits';
 
 /**
  * The memory store. Every instance field is a plain property: cordis hands the
@@ -350,7 +353,8 @@ class MemoryStoreService extends Service {
   }
 
   async stats() {
-    const row = this.openDb()
+    const db = this.openDb();
+    const row = db
       .prepare(
         `SELECT COUNT(*) AS total,
                 COALESCE(SUM(hits), 0) AS hits,
@@ -358,7 +362,32 @@ class MemoryStoreService extends Service {
          FROM entries WHERE status = 'active'`,
       )
       .get();
-    return { total: row.total, hits: row.hits, pinned: row.pinned };
+    // Health numbers for the panel strip. never_hit counts atomic entries only
+    // (overview rows are infrastructure, not memories to sweep).
+    const extra = db
+      .prepare(
+        `SELECT (SELECT COUNT(*) FROM entries WHERE status='active' AND entry_type='atomic'
+                   AND pinned=0 AND hits=0 AND importance<=5) AS neverHit,
+                (SELECT COUNT(*) FROM entries WHERE status='archived') AS archived,
+                (SELECT COALESCE(MAX(updated_at), '') FROM entries WHERE status='active'
+                   AND entry_type='overview') AS lastConsolidated,
+                (SELECT COUNT(DISTINCT folder) FROM entries WHERE status='active'
+                   AND entry_type='overview') AS foldersWithOverview,
+                (SELECT COUNT(*) FROM folders WHERE status='active') AS foldersTotal`,
+      )
+      .get();
+    return {
+      total: row.total, hits: row.hits, pinned: row.pinned,
+      neverHit: extra.neverHit ?? 0,
+      archived: extra.archived ?? 0,
+      lastConsolidated: extra.lastConsolidated ?? '',
+      foldersWithOverview: extra.foldersWithOverview ?? 0,
+      foldersTotal: extra.foldersTotal ?? 0,
+      topTags: db.prepare(
+        `SELECT tags, COUNT(*) c FROM entries
+         WHERE status='active' AND tags != '' GROUP BY tags ORDER BY c DESC LIMIT 8`,
+      ).all().map((r) => ({ tags: r.tags, count: r.c })),
+    };
   }
 
   /** Active folders with their live entry counts. `group` is the part before the
@@ -372,7 +401,13 @@ class MemoryStoreService extends Service {
         .prepare(
           `SELECT f.name AS name, f.definition AS definition,
                   (SELECT COUNT(*) FROM entries e
-                    WHERE e.folder = f.name AND e.status = 'active') AS count
+                    WHERE e.folder = f.name AND e.status = 'active') AS count,
+                  (SELECT COALESCE(SUM(CASE WHEN e.importance >= 8 THEN 1 ELSE 0 END), 0)
+                     FROM entries e WHERE e.folder = f.name AND e.status = 'active') AS hi,
+                  (SELECT COALESCE(SUM(CASE WHEN e.importance >= 4 AND e.importance < 8 THEN 1 ELSE 0 END), 0)
+                     FROM entries e WHERE e.folder = f.name AND e.status = 'active') AS mid,
+                  (SELECT COALESCE(SUM(CASE WHEN e.importance < 4 THEN 1 ELSE 0 END), 0)
+                     FROM entries e WHERE e.folder = f.name AND e.status = 'active') AS low
            FROM folders f WHERE f.status = 'active' ORDER BY f.name`,
         )
         .all();
@@ -385,6 +420,7 @@ class MemoryStoreService extends Service {
         count: r.count ?? 0,
         definition: r.definition ?? '',
         group: String(r.name).split(FOLDER_SEP)[0],
+        heat: { hi: r.hi ?? 0, mid: r.mid ?? 0, low: r.low ?? 0 },
       })),
     };
   }
@@ -412,7 +448,25 @@ class MemoryStoreService extends Service {
            ORDER BY ${order} LIMIT ? OFFSET ?`,
         )
         .all(limit, offset);
-    return { items: rows.map(mapRow) };
+    // The folder's overview travels alongside the rows (spec #10): the panel
+    // pins it at the top of the middle list. Empty for the "all" view.
+    const overview = folder ? this.overviewFor(folder) : null;
+    return { items: rows.map(mapRow), overview };
+  }
+
+  /** Active overview entry of one folder, or null. */
+  overviewFor(folder) {
+    try {
+      const row = this.openDb()
+        .prepare(
+          `SELECT id, content, folder, created_at FROM entries
+           WHERE folder = ? AND entry_type = 'overview' AND status = 'active' LIMIT 1`,
+        )
+        .get(folder);
+      return row ? { id: row.id, folder: row.folder, content: row.content, createdAt: row.created_at } : null;
+    } catch {
+      return null;
+    }
   }
 
   async search(input) {
@@ -421,6 +475,36 @@ class MemoryStoreService extends Service {
     const query = String(input?.query ?? '').trim();
     const folder = String(input?.folder ?? '').trim();
     const db = this.openDb();
+    // Sentinel query from the health strip: list atomic entries that were
+    // never hit and rank low — the sweep queue. Not a text search.
+    if (query === '__never_hit__') {
+      const rows = folder
+        ? db.prepare(
+            `SELECT ${LIST_COLUMNS} FROM entries
+             WHERE status='active' AND entry_type='atomic' AND pinned=0 AND hits=0 AND importance<=5 AND folder=?
+             ORDER BY updated_at DESC LIMIT ? OFFSET ?`).all(folder, limit, offset)
+        : db.prepare(
+            `SELECT ${LIST_COLUMNS} FROM entries
+             WHERE status='active' AND entry_type='atomic' AND pinned=0 AND hits=0 AND importance<=5
+             ORDER BY updated_at DESC LIMIT ? OFFSET ?`).all(limit, offset);
+      return { items: rows.map(mapRow) };
+    }
+    // Sentinel query from the tag cloud: entries carrying one tag. Format:
+    // "__tag__:<tag>". Cross-folder by design.
+    if (query.startsWith('__tag__:')) {
+      const tag = query.slice(8).trim();
+      const like = `%${tag}%`;
+      const rows = folder
+        ? db.prepare(
+            `SELECT ${LIST_COLUMNS} FROM entries
+             WHERE status='active' AND tags LIKE ? AND folder=?
+             ORDER BY pinned DESC, updated_at DESC LIMIT ? OFFSET ?`).all(like, folder, limit, offset)
+        : db.prepare(
+            `SELECT ${LIST_COLUMNS} FROM entries
+             WHERE status='active' AND tags LIKE ?
+             ORDER BY pinned DESC, updated_at DESC LIMIT ? OFFSET ?`).all(like, limit, offset);
+      return { items: rows.map(mapRow) };
+    }
     const folderClause = folder ? ' AND folder = ?' : '';
     if (query.length < 3) {
       const like = `%${query}%`;
@@ -453,158 +537,6 @@ class MemoryStoreService extends Service {
     return { items: rows.map(mapRow) };
   }
 
-  /**
-   * Infer folder + tags for a draft WITHOUT writing anything.
-   * FTS nearest 5 active rows → majority vote on folder; tags by frequency.
-   * No candidates, or a tie at the top: `needsFolder: true` instead of guessing.
-   */
-  async suggest(input) {
-    const content = String(input?.content ?? '').trim();
-    const empty = { suggestedFolder: '', suggestedTags: '', candidates: [], needsFolder: false, similarTo: null };
-    if (content.length < 6) return empty;
-    const db = this.openDb();
-    // Vote on FTS hits ONLY. The newest-rows fallback in neighbors() is right
-    // for duplicate hunting but poison for inference: with an empty folder in
-    // play it would label every brand-new topic as whatever was written last.
-    const cands = this.ftsNeighbors(db, content, 5);
-    const candidates = cands.map((c) => ({
-      id: c.id,
-      folder: c.folder ?? '',
-      preview: String(c.content ?? '').slice(0, 40),
-    }));
-    const votes = new Map();
-    for (const c of cands) {
-      const f = c.folder ?? '';
-      if (!f) continue;
-      votes.set(f, (votes.get(f) ?? 0) + 1);
-    }
-    let suggestedFolder = '';
-    let needsFolder = true;
-    if (votes.size > 0) {
-      const ranked = [...votes.entries()].sort((a, b) => b[1] - a[1]);
-      const tied = ranked.length > 1 && ranked[0][1] === ranked[1][1];
-      if (!tied) {
-        suggestedFolder = ranked[0][0];
-        needsFolder = false;
-      }
-    }
-    const counts = new Map();
-    for (const c of cands) {
-      for (const tag of parseTags(c.tags)) counts.set(tag, (counts.get(tag) ?? 0) + 1);
-    }
-    const suggestedTags = [...counts.entries()]
-      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-      .slice(0, 4)
-      .map(([tag]) => tag)
-      .join(',');
-    // Near-duplicate warning belongs HERE, not only on insert: the point is to
-    // warn before the row is written, while the draft is still editable.
-    return { suggestedFolder, suggestedTags, candidates, needsFolder, similarTo: this.closest(cands, content) };
-  }
-
-  /** Highest 3-gram Jaccard against the candidates, when it clears the hint
-   *  threshold. Report-only: server.py's 0.90 hard gate has never fired, so
-   *  nothing here blocks a write. */
-  closest(cands, content) {
-    const g = grams(content);
-    let best = null;
-    for (const c of cands) {
-      const score = jaccard(g, grams(c.content));
-      if (score >= SIMILAR_HINT && (!best || score > best.similarity)) {
-        best = {
-          id: c.id,
-          folder: c.folder ?? '',
-          preview: String(c.content ?? '').slice(0, 40),
-          similarity: Math.round(score * 1000) / 1000,
-        };
-      }
-    }
-    return best;
-  }
-
-  /** FTS top-N active rows for a draft. Empty when the draft yields no usable
-   *  trigram query — which is exactly the "brand-new topic" signal. */
-  ftsNeighbors(db, content, limit) {
-    const fq = buildFtsQuery(content);
-    if (!fq) return [];
-    try {
-      return db
-        .prepare(
-          `SELECT e.id, e.content, e.folder, e.tags
-           FROM entries_fts f JOIN entries e ON e.rowid = f.rowid
-           WHERE entries_fts MATCH ? AND e.status = 'active'
-           ORDER BY bm25(entries_fts) LIMIT ?`,
-        )
-        .all(fq, limit);
-    } catch {
-      return [];
-    }
-  }
-
-  /** FTS top-N for a draft, topped up with the newest rows when FTS is short.
-   *  Only for duplicate hunting: it must see recent rows even when the trigram
-   *  overlap is thin, so it is never used to vote on a folder. */
-  neighbors(db, content, limit) {
-    const rows = this.ftsNeighbors(db, content, limit);
-    if (rows.length < limit) {
-      const seen = new Set(rows.map((r) => r.id));
-      const fallback = db
-        .prepare(
-          `SELECT id, content, folder, tags FROM entries
-           WHERE status = 'active' ORDER BY updated_at DESC LIMIT ?`,
-        )
-        .all(30);
-      for (const row of fallback) {
-        if (rows.length >= limit) break;
-        if (seen.has(row.id)) continue;
-        rows.push(row);
-        seen.add(row.id);
-      }
-    }
-    return rows.slice(0, limit);
-  }
-
-  /**
-   * Write one memory. Folder is REQUIRED and validated against the folders
-   * table; near-duplicates are reported in `similarTo` but never blocked (the
-   * 0.90 hard gate in server.py has never fired on real data).
-   */
-  async insert(input) {
-    const contentRaw = String(input?.content ?? '').trim();
-    if (contentRaw.length === 0) throw new Error('content must not be empty');
-    const db = this.openDb();
-    const folder = validateFolder(db, input?.folder ?? '');
-    const content = contentRaw.slice(0, MAX_CONTENT);
-    const tags = parseTags(input?.tags).slice(0, MAX_TAGS).map((t) => t.slice(0, MAX_TAG_LEN)).join(',');
-    const importance = Math.min(Math.max(Math.round(Number(input?.importance ?? 5)) || 5, 0), 10);
-
-    const cands = this.neighbors(db, content, 5);
-    const similarTo = this.closest(cands, content);
-
-    const id = `mem_${randomId()}`;
-    const ts = nowIso();
-    const result = db
-      .prepare(
-        `INSERT INTO entries (id, content, scope, tags, folder, importance, pinned, status,
-                              source, source_path, char_start, char_end, created_at, updated_at,
-                              last_hit_at, hits, merged_from)
-         VALUES (?, ?, 'global', ?, ?, ?, 0, 'active', 'panel', '', -1, -1, ?, ?, '', 0, '')`,
-      )
-      .run(id, content, tags, folder, importance, ts, ts);
-    // The stamp changes with every write, so the next read reopens the snapshot.
-    this.dbStamp = '';
-
-    const embedded = await this.embedInto(id, content);
-    return {
-      ok: result.changes === 1,
-      id,
-      folder,
-      tags,
-      similarTo,
-      embedded: embedded.embedded,
-      embedNote: embedded.note,
-    };
-  }
 
   /** Best-effort embedding. A failure never blocks the insert: the row stays
    *  visible through FTS and `memory_reindex` backfills the vector later. */
@@ -642,50 +574,45 @@ class MemoryStoreService extends Service {
     return { ok: true, id, pinned: pinned === 1 };
   }
 
-  /** Edit one row in place: importance / tags / content.
-   *  Folder changes are deliberately out of scope — they move folder counts and
-   *  need the folder validation the insert path already does. */
-  async update(input) {
+  /** Read-only archived list (spec #11, lightweight archive view). Not indexed
+   *  by FTS — browse by folder + recency, restore one row at a time. */
+  async archived(input) {
+    const limit = Math.min(Math.max(input?.limit ?? 50, 1), 200);
+    const offset = Math.max(Number(input?.offset ?? 0) || 0, 0);
+    const folder = String(input?.folder ?? '').trim();
+    const db = this.openDb();
+    const rows = folder
+      ? db.prepare(
+          `SELECT ${LIST_COLUMNS} FROM entries WHERE status='archived' AND folder=?
+           ORDER BY updated_at DESC LIMIT ? OFFSET ?`).all(folder, limit, offset)
+      : db.prepare(
+          `SELECT ${LIST_COLUMNS} FROM entries WHERE status='archived'
+           ORDER BY updated_at DESC LIMIT ? OFFSET ?`).all(limit, offset);
+    return { items: rows.map(mapRow) };
+  }
+
+  /** Soft-restore one archived row back to active. */
+  async restore(input) {
     const id = String(input?.id ?? '').trim();
     if (!id) throw new Error('id must not be empty');
-    const sets = [];
-    const params = [];
-    if (input?.importance !== undefined) {
-      const importance = Math.min(Math.max(Math.round(Number(input.importance)) || 0, 0), 10);
-      sets.push('importance = ?');
-      params.push(importance);
-    }
-    if (input?.content !== undefined) {
-      const content = String(input.content).trim();
-      if (content.length === 0) throw new Error('content must not be empty');
-      sets.push('content = ?');
-      params.push(content.slice(0, MAX_CONTENT));
-    }
-    if (input?.tags !== undefined) {
-      const tags = parseTags(input.tags).slice(0, MAX_TAGS).map((t) => t.slice(0, MAX_TAG_LEN)).join(',');
-      sets.push('tags = ?');
-      params.push(tags);
-    }
-    if (sets.length === 0) throw new Error('nothing to update');
-    sets.push('updated_at = ?');
-    params.push(nowIso());
-    params.push(id);
     const db = this.openDb();
-    const result = db.prepare(`UPDATE entries SET ${sets.join(', ')} WHERE id = ?`).run(...params);
+    const result = db
+      .prepare("UPDATE entries SET status='active', updated_at = ? WHERE id = ? AND status='archived'")
+      .run(nowIso(), id);
     this.dbStamp = '';
-    if (result.changes !== 1) throw new Error(`no memory with id ${id}`);
+    if (result.changes !== 1) throw new Error(`no archived memory with id ${id}`);
     return { ok: true, id };
   }
+
 }
 
 markRemote(MemoryStoreService.prototype, 'stats');
 markRemote(MemoryStoreService.prototype, 'folders');
 markRemote(MemoryStoreService.prototype, 'list');
 markRemote(MemoryStoreService.prototype, 'search');
-markRemote(MemoryStoreService.prototype, 'suggest');
-markRemote(MemoryStoreService.prototype, 'insert');
 markRemote(MemoryStoreService.prototype, 'pin');
-markRemote(MemoryStoreService.prototype, 'update');
+markRemote(MemoryStoreService.prototype, 'archived');
+markRemote(MemoryStoreService.prototype, 'restore');
 
 /** The Service class is the plugin body: cordis starts it with (ctx, config). */
 export default MemoryStoreService;

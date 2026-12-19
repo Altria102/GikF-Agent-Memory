@@ -9,7 +9,6 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'agent-memory-panel';
     const NS = 'agentMemoryPanel';
     const PAGE = 60;
-    const SUGGEST_DEBOUNCE_MS = 450;
     const GROUP_ORDER = ['系统', 'DSH', '创作', '宿主', '工作'];
 
     // Inline dictionaries. The web module table cannot `require` this package's
@@ -24,18 +23,41 @@ window.__ModuleLoader__.load({
         search: '搜索',
         clear: '清空',
         refresh: '刷新',
-        write: '新建记忆',
-        writeTitle: '新建一条记忆',
-        contentPlaceholder: '记忆内容（一条事实，约 200 字以内）',
-        tagsPlaceholder: '标签，逗号分隔',
-        importance: '重要度',
-        folderLabel: '归到夹',
-        folderPick: '选择一个夹',
-        suggestedTo: '建议归到',
-        noSuggestion: '没找到同类记忆，请手动选一个夹',
-        similarWarn: '和已有这条很像（相似度 {score}）',
-        save: '保存',
-        cancel: '取消',
+        detailTitle: '条目详情',
+        detailEmpty: '从中间列表选择一条记忆查看全文。',
+        ovTag: '📎',
+        ovTitle: '总览',
+        ovCollapse: '收起总览',
+        ovExpand: '展开总览',
+        healthOv: '总览',
+        healthNever: '从未命中',
+        healthNeverGo: '点击查看从未命中的条目',
+        healthArchived: '已归档',
+        healthLast: '最近整理',
+        archivedTitle: '归档',
+        archivedEmpty: '归档区是空的。',
+        restore: '还原',
+        tagCloudTitle: '标签',
+        denseToggle: '切换密度',
+        denseCompact: '紧凑',
+        denseComfort: '舒适',
+        staleMark: '从未命中',
+        mergedBadge: '⧉ 由 {n} 条合并而来',
+        mergedView: '查看留底原文',
+        mergedHide: '收起留底',
+        srcOpen: '打开来源：',
+        impHigh: '重要度高',
+        impMid: '重要度中',
+        impLow: '重要度低',
+        pin: '置顶',
+        unpin: '取消置顶',
+        cancelPin: '取消置顶',
+        mergedBadge: '⧉ 由 {n} 条合并',
+        mergedView: '查看留底原文',
+        mergedHide: '收起留底',
+        mergedEmpty: '该条目没有合并历史。',
+        unfiled: '未归类',
+        close: '关闭',
         empty: '暂无记忆。',
         emptySearch: '没有匹配的记忆。',
         emptyFolder: '这个夹还空着。',
@@ -46,14 +68,6 @@ window.__ModuleLoader__.load({
         more: '加载更多',
         error: '无法访问记忆库：{message}',
         remoteUnavailable: '记忆库服务不可用（remote 未注入）。',
-        embedFailed: '已保存，但向量没生成：{note}',
-        pickFolderFirst: '先选一个夹再保存。',
-        pin: '置顶',
-        unpin: '取消置顶',
-        pinnedSection: '置顶',
-        latestSection: '全部',
-        unfiled: '未归类',
-        close: '关闭',
         loading: '加载中…',
       },
       en: {
@@ -64,18 +78,41 @@ window.__ModuleLoader__.load({
         search: 'Search',
         clear: 'Clear',
         refresh: 'Refresh',
-        write: 'New memory',
-        writeTitle: 'New memory',
-        contentPlaceholder: 'Memory content (one fact, ~200 characters)',
-        tagsPlaceholder: 'Tags, comma separated',
-        importance: 'Importance',
-        folderLabel: 'Folder',
-        folderPick: 'Pick a folder',
-        suggestedTo: 'Suggested',
-        noSuggestion: 'No similar memory — pick a folder yourself',
-        similarWarn: 'Very close to an existing memory (similarity {score})',
-        save: 'Save',
-        cancel: 'Cancel',
+        detailTitle: 'Entry detail',
+        detailEmpty: 'Select an entry in the middle list to read it here.',
+        ovTag: '📎',
+        ovTitle: 'Overview',
+        ovCollapse: 'Collapse overview',
+        ovExpand: 'Expand overview',
+        healthOv: 'Overviews',
+        healthNever: 'Never hit',
+        healthNeverGo: 'Show never-hit entries',
+        healthArchived: 'Archived',
+        healthLast: 'Last sweep',
+        archivedTitle: 'Archive',
+        archivedEmpty: 'The archive is empty.',
+        restore: 'Restore',
+        tagCloudTitle: 'Tags',
+        denseToggle: 'Toggle density',
+        denseCompact: 'Compact',
+        denseComfort: 'Comfortable',
+        staleMark: 'never hit',
+        mergedBadge: '⧉ merged from {n}',
+        mergedView: 'View prior versions',
+        mergedHide: 'Hide prior versions',
+        srcOpen: 'Open source:',
+        impHigh: 'High importance',
+        impMid: 'Medium importance',
+        impLow: 'Low importance',
+        pin: 'Pin',
+        unpin: 'Unpin',
+        cancelPin: 'Unpin',
+        mergedBadge: '⧉ merged from {n}',
+        mergedView: 'View prior versions',
+        mergedHide: 'Hide prior versions',
+        mergedEmpty: 'This entry has no merge history.',
+        unfiled: 'Unfiled',
+        close: 'Close',
         empty: 'No memories yet.',
         emptySearch: 'No memories match the search.',
         emptyFolder: 'This folder is still empty.',
@@ -86,14 +123,6 @@ window.__ModuleLoader__.load({
         more: 'Load more',
         error: 'Failed to reach the memory store: {message}',
         remoteUnavailable: 'The memory store service is unavailable.',
-        embedFailed: 'Saved, but no vector was written: {note}',
-        pickFolderFirst: 'Pick a folder before saving.',
-        pin: 'Pin',
-        unpin: 'Unpin',
-        pinnedSection: 'Pinned',
-        latestSection: 'All',
-        unfiled: 'Unfiled',
-        close: 'Close',
         loading: 'Loading…',
       },
     };
@@ -191,59 +220,6 @@ window.__ModuleLoader__.load({
           result: { mode: 'src-json' },
         },
         {
-          id: `${PKG}#memoryPanelDb/suggest`,
-          namespace: 'memoryPanelDb',
-          method: 'suggest',
-          service: 'memoryPanelDb',
-          invocation: { kind: 'direct' },
-          parameters: [
-            {
-              name: 'input',
-              wire: 'input',
-              source: 'json',
-              codec: strict(
-                () => zod.object({ content: zod.string() }),
-                { type: 'object', properties: { content: { type: 'string' } }, required: ['content'], additionalProperties: false },
-              ),
-            },
-          ],
-          result: { mode: 'src-json' },
-        },
-        {
-          id: `${PKG}#memoryPanelDb/insert`,
-          namespace: 'memoryPanelDb',
-          method: 'insert',
-          service: 'memoryPanelDb',
-          invocation: { kind: 'direct' },
-          parameters: [
-            {
-              name: 'input',
-              wire: 'input',
-              source: 'json',
-              codec: strict(
-                () => zod.object({
-                  content: zod.string().min(1),
-                  folder: zod.string().min(1),
-                  tags: zod.string().optional(),
-                  importance: zod.number().optional(),
-                }),
-                {
-                  type: 'object',
-                  properties: {
-                    content: { type: 'string' },
-                    folder: FOLDER_PROP,
-                    tags: { type: 'string' },
-                    importance: { type: 'number' },
-                  },
-                  required: ['content', 'folder'],
-                  additionalProperties: false,
-                },
-              ),
-            },
-          ],
-          result: { mode: 'src-json' },
-        },
-        {
           id: `${PKG}#memoryPanelDb/pin`,
           namespace: 'memoryPanelDb',
           method: 'pin',
@@ -268,9 +244,9 @@ window.__ModuleLoader__.load({
           result: { mode: 'src-json' },
         },
         {
-          id: `${PKG}#memoryPanelDb/update`,
+          id: `${PKG}#memoryPanelDb/archived`,
           namespace: 'memoryPanelDb',
-          method: 'update',
+          method: 'archived',
           service: 'memoryPanelDb',
           invocation: { kind: 'direct' },
           parameters: [
@@ -280,19 +256,40 @@ window.__ModuleLoader__.load({
               source: 'json',
               codec: strict(
                 () => zod.object({
-                  id: zod.string().min(1),
-                  importance: zod.number().optional(),
-                  tags: zod.string().optional(),
-                  content: zod.string().optional(),
+                  limit: zod.number().int().optional(),
+                  offset: zod.number().int().optional(),
+                  folder: zod.string().optional(),
                 }),
                 {
                   type: 'object',
                   properties: {
-                    id: { type: 'string' },
-                    importance: { type: 'number' },
-                    tags: { type: 'string' },
-                    content: { type: 'string' },
+                    limit: { type: 'number' },
+                    offset: { type: 'number' },
+                    folder: FOLDER_PROP,
                   },
+                  additionalProperties: false,
+                },
+              ),
+            },
+          ],
+          result: { mode: 'src-json' },
+        },
+        {
+          id: `${PKG}#memoryPanelDb/restore`,
+          namespace: 'memoryPanelDb',
+          method: 'restore',
+          service: 'memoryPanelDb',
+          invocation: { kind: 'direct' },
+          parameters: [
+            {
+              name: 'input',
+              wire: 'input',
+              source: 'json',
+              codec: strict(
+                () => zod.object({ id: zod.string().min(1) }),
+                {
+                  type: 'object',
+                  properties: { id: { type: 'string' } },
                   required: ['id'],
                   additionalProperties: false,
                 },
@@ -304,74 +301,60 @@ window.__ModuleLoader__.load({
       ],
     };
 
-    // ---- Styles: 中式雅致（宣纸 / 墨 / 朱砂），照 tokens.css 搬进来 ----
+    // ---- Styles: B1 Linear 精密仪表（深色优先 / 细边框 / 单强调色），spec #7 ----
     function styles() {
       const c = PKG.replace(/[^a-zA-Z0-9]/g, '');
       const root = `.${c}-panel`;
       const dark = `body[data-ds-dark-theme] ${root}, [data-theme="dark"] ${root}`;
       return h('style', null, `
 ${root} {
-  --mp-bg: #EAF0F6;
-  --mp-card: #F7F9FC;
-  --mp-fg: #10151C;
-  --mp-muted: #4F5B69;
-  --mp-line: #D5DEE8;
+  --mp-bg: #F2F4F7;
+  --mp-card: #FFFFFF;
+  --mp-fg: #1A2029;
+  --mp-muted: #67747F;
+  --mp-line: #E3E7EC;
   --mp-primary: #CC4520;
   --mp-primary-fg: #FFFFFF;
-  --mp-accent: #2B6CB0;
-  --mp-accent-text: #2B6CB0;
-  --mp-hover: #E2E9F1;
-  --mp-scrim: rgba(16, 21, 28, .38);
-  --mp-glass-fill: rgba(255, 255, 255, .55);
-  --mp-glass-line: rgba(255, 255, 255, .75);
-  --mp-glass-blur: blur(20px);
+  --mp-accent: #CC4520;
+  --mp-accent-text: #B23A17;
+  --mp-hover: #E9EDF1;
   --mp-font-title: "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", system-ui, sans-serif;
   --mp-font-body: "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", system-ui, sans-serif;
-  --mp-radius: 18px;
-  --mp-shadow: 0 10px 30px rgba(16, 21, 28, .10);
-  --mp-wash:
-    radial-gradient(circle at 26% 8%, rgba(255, 217, 199, .62) 0, transparent 42%),
-    radial-gradient(circle at 86% 74%, rgba(201, 226, 255, .68) 0, transparent 48%),
-    radial-gradient(circle at 52% 96%, rgba(255, 217, 199, .34) 0, transparent 40%);
+  --mp-radius: 8px;
+  --mp-shadow: 0 1px 3px rgba(16, 21, 28, .06);
   position: relative; overflow: hidden;
   display: flex; flex-direction: column; height: 100%; min-height: 0;
-  background: var(--mp-wash), var(--mp-bg);
+  background: var(--mp-bg);
   color: var(--mp-fg);
   font-family: var(--mp-font-body);
 }
 ${dark} {
-  --mp-bg: #0F141A;
-  --mp-card: #161C24;
-  --mp-fg: #F2F5F9;
-  --mp-muted: #A7B2C0;
-  --mp-line: #2A333D;
+  --mp-bg: #0E1116;
+  --mp-card: #151A21;
+  --mp-fg: #E8ECF1;
+  --mp-muted: #7D8A9C;
+  --mp-line: #232B36;
   --mp-primary: #CC4520;
   --mp-primary-fg: #FFFFFF;
-  --mp-accent: #7FB3E8;
-  --mp-accent-text: #8FC0F0;
-  --mp-hover: #1E2630;
-  --mp-scrim: rgba(4, 8, 12, .55);
-  --mp-glass-fill: rgba(255, 255, 255, .06);
-  --mp-glass-line: rgba(255, 255, 255, .14);
-  --mp-shadow: 0 10px 30px rgba(0, 0, 0, .35);
-  --mp-wash:
-    radial-gradient(circle at 20% 15%, rgba(255, 217, 199, .10) 0, transparent 45%),
-    radial-gradient(circle at 85% 70%, rgba(201, 226, 255, .10) 0, transparent 50%),
-    radial-gradient(circle at 60% 95%, rgba(255, 217, 199, .06) 0, transparent 42%);
+  --mp-accent: #CC4520;
+  --mp-accent-text: #E06B47;
+  --mp-hover: #1A222C;
+  --mp-shadow: 0 1px 3px rgba(0, 0, 0, .30);
 }
-.${c}-head { flex: none; padding: 18px 24px 14px; border-bottom: 1px solid var(--mp-line); }
+.${c}-head { flex: none; padding: 16px 20px 12px; border-bottom: 1px solid var(--mp-line); background: var(--mp-card); }
 .${c}-hl { display: flex; align-items: center; gap: 16px; }
 .${c}-titles { flex: none; }
-.${c}-title { margin: 0; font: 600 22px/1.3 var(--mp-font-title); letter-spacing: -.01em; }
+.${c}-title { margin: 0; font: 600 20px/1.3 var(--mp-font-title); letter-spacing: -.01em; }
 .${c}-sub { margin: 4px 0 0; font-size: 12px; color: var(--mp-muted); font-variant-numeric: tabular-nums; }
-.${c}-search { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 11px; border: 1px solid var(--mp-line); border-radius: var(--mp-radius); background: var(--mp-card); box-shadow: var(--mp-shadow); }
+.${c}-search { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 11px; border: 1px solid var(--mp-line); border-radius: var(--mp-radius); background: var(--mp-bg); }
 .${c}-search svg { flex: none; width: 15px; height: 15px; color: var(--mp-muted); }
-.${c}-search input { flex: 1; min-width: 0; height: 28px; border: 0; background: transparent; color: var(--mp-fg); font: inherit; outline: none; }
+.${c}-search input { flex: 1; min-width: 0; height: 26px; border: 0; background: transparent; color: var(--mp-fg); font: inherit; outline: none; }
+.${c}-search input:focus { outline: none; }
+.${c}-search:focus-within { border-color: var(--mp-primary); }
 .${c}-search input::placeholder { color: var(--mp-muted); }
-.${c}-new { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px; border: 0; border-radius: var(--mp-radius); background: var(--mp-primary); color: var(--mp-primary-fg); font: inherit; font-size: 13px; cursor: pointer; }
-.${c}-new svg { width: 14px; height: 14px; }
-.${c}-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 236px minmax(0, 1fr); }
-.${c}-tree { min-height: 0; overflow-y: auto; padding: 12px 10px 28px; border-right: 1px solid var(--mp-line); }
+.${c}-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 216px minmax(0, 1fr) 300px; }
+@media (max-width: 1100px) { .${c}-body { grid-template-columns: 200px minmax(0, 1fr); } .${c}-detail { display: none; } }
+.${c}-tree { min-height: 0; overflow-y: auto; padding: 12px 10px 28px; border-right: 1px solid var(--mp-line); background: var(--mp-card); }
 .${c}-f { display: flex; justify-content: space-between; align-items: center; width: 100%; height: 30px; padding: 0 8px 0 12px; border: 0; border-radius: var(--mp-radius); background: transparent; color: var(--mp-fg); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
 .${c}-f:hover { background: var(--mp-hover); }
 .${c}-f.on { background: var(--mp-hover); font-weight: 600; box-shadow: inset 2px 0 0 var(--mp-primary); }
@@ -381,68 +364,75 @@ ${dark} {
 .${c}-div { height: 1px; margin: 7px 8px 11px; background: var(--mp-line); }
 .${c}-grp + .grp { margin-top: 16px; }
 .${c}-grp-h { display: flex; justify-content: space-between; padding: 0 8px 6px; font-size: 12px; font-weight: 600; letter-spacing: .04em; color: var(--mp-muted); }
-.${c}-feed { min-height: 0; overflow-y: auto; padding: 14px 24px 40px; }
-.${c}-feed-h { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding-bottom: 36px; font-size: 12px; color: var(--mp-muted); }
+.${c}-feed { min-height: 0; overflow-y: auto; padding: 14px 18px 40px; }
+.${c}-feed-h { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding-bottom: 12px; font-size: 12px; color: var(--mp-muted); }
 .${c}-feed-h b { font-size: 14px; font-weight: 600; color: var(--mp-fg); }
-.${c}-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 38px 10px; align-items: start; }
-.${c}-grid-pinned { margin-bottom: 4px; }
-.${c}-sec-h { display: flex; align-items: center; gap: 9px; padding: 2px 0 12px; font-size: 12px; color: var(--mp-muted); }
+.${c}-rows { display: flex; flex-direction: column; }
+.${c}-sec-h { display: flex; align-items: center; gap: 9px; padding: 2px 0 8px; font-size: 12px; color: var(--mp-muted); }
 .${c}-sec-bar { flex: none; width: 3px; height: 13px; border-radius: 2px; background: var(--mp-accent-text); }
 .${c}-sec-h b { font-size: 13px; font-weight: 600; color: var(--mp-fg); }
 .${c}-sec-n { font-variant-numeric: tabular-nums; }
-.${c}-sec-div { height: 1px; margin: 6px 0 18px; background: var(--mp-line); }
-.${c}-card { position: relative; display: block; padding: 13px 14px; border: 1px solid var(--mp-glass-line); border-radius: var(--mp-radius); background: var(--mp-glass-fill); backdrop-filter: var(--mp-glass-blur); box-shadow: var(--mp-shadow); color: inherit; }
-.${c}-card:hover { border-color: rgba(255, 255, 255, .95); }
-.${c}-pinned { border-color: color-mix(in srgb, var(--mp-accent) 45%, var(--mp-glass-line)); }
-.${c}-tools { position: absolute; top: -30px; right: 8px; z-index: 1; display: flex; align-items: center; gap: 2px; padding: 2px; border: 1px solid var(--mp-glass-line); border-radius: var(--mp-radius); background: var(--mp-glass-fill); backdrop-filter: var(--mp-glass-blur); box-shadow: var(--mp-shadow); opacity: 0; pointer-events: none; transition: opacity .12s ease; }
-.${c}-card:hover .${c}-tools, .${c}-tools:focus-within { opacity: 1; pointer-events: auto; }
-.${c}-tool { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; height: 24px; padding: 0 4px; border: 0; border-radius: 2px; background: transparent; color: var(--mp-muted); font: inherit; font-size: 12px; cursor: pointer; }
-.${c}-tool:hover { background: var(--mp-hover); color: var(--mp-fg); }
-.${c}-tool[disabled] { opacity: .35; cursor: default; }
-.${c}-tool.on { color: var(--mp-accent-text); }
-.${c}-tool svg { width: 14px; height: 14px; }
-.${c}-step { display: inline-flex; align-items: center; gap: 1px; }
-.${c}-imp { min-width: 22px; text-align: center; font-size: 12px; color: var(--mp-muted); font-variant-numeric: tabular-nums; }
-.${c}-where { display: flex; align-items: center; gap: 5px; margin-bottom: 8px; font-size: 12px; color: var(--mp-accent-text); }
-.${c}-where::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
-.${c}-c { font-size: 13.5px; line-height: 1.62; white-space: pre-wrap; word-break: break-word; }
-.${c}-m { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; font-size: 12px; color: var(--mp-muted); }
-.${c}-m-right { margin-left: auto; display: inline-flex; gap: 10px; }
-.${c}-tag { padding: 1px 7px; border: 1px solid var(--mp-line); border-radius: 999px; line-height: 1.7; }
+.${c}-sec-div { height: 1px; margin: 8px 0 10px; background: var(--mp-line); }
+.${c}-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--mp-fg); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
+.${c}-row:hover { background: var(--mp-hover); }
+.${c}-row-sel { background: var(--mp-hover); box-shadow: inset 2px 0 0 var(--mp-primary); }
+.${c}-row-pinned .${c}-row-c::before { content: "●"; color: var(--mp-accent-text); font-size: 9px; margin-right: 6px; vertical-align: 2px; }
+.${c}-row-where { flex: none; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--mp-muted); }
+.${c}-row-c { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.${c}-row-t { flex: none; font-size: 11px; color: var(--mp-muted); font-variant-numeric: tabular-nums; }
 .${c}-mark { background: color-mix(in srgb, var(--mp-accent) 22%, transparent); color: inherit; border-radius: 2px; }
+.${c}-health { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 0 10px; font-size: 11.5px; color: var(--mp-muted); font-variant-numeric: tabular-nums; }
+.${c}-health-i { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border: 1px solid var(--mp-line); border-radius: 999px; }
+.${c}-health-btn { border: 0; background: transparent; font: inherit; color: var(--mp-muted); cursor: pointer; padding: 2px 8px; }
+.${c}-health-btn:hover { background: var(--mp-hover); color: var(--mp-fg); }
+.${c}-health-warn { border-color: color-mix(in srgb, var(--mp-primary) 45%, var(--mp-line)); }
+.${c}-health-stale { color: var(--mp-primary); }
+.${c}-ov { margin: 0 0 10px; border: 1px solid var(--mp-line); border-radius: 10px; background: var(--mp-card); }
+.${c}-ov-h { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 10px; border: 0; border-radius: 10px; background: transparent; color: var(--mp-fg); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
+.${c}-ov-h:hover { background: var(--mp-hover); }
+.${c}-ov-tag { flex: none; }
+.${c}-ov-t { font-weight: 600; }
+.${c}-ov-arrow { margin-left: auto; color: var(--mp-muted); font-size: 11px; }
+.${c}-ov-b { padding: 0 12px 10px; font-size: 12.5px; line-height: 1.65; color: var(--mp-muted); white-space: pre-wrap; word-break: break-word; max-height: 200px; overflow-y: auto; }
+.${c}-tagcloud { margin-top: 14px; }
+.${c}-tagc { display: inline-block; margin: 0 4px 4px 0; padding: 1px 9px; border: 1px solid var(--mp-line); border-radius: 999px; background: transparent; color: var(--mp-muted); font: inherit; font-size: 11.5px; cursor: pointer; }
+.${c}-tagc:hover { border-color: var(--mp-primary); color: var(--mp-fg); }
+.${c}-tagc.on { border-color: var(--mp-primary); background: color-mix(in srgb, var(--mp-primary) 14%, transparent); color: var(--mp-primary); font-weight: 600; }
+.${c}-dens { border: 0; background: transparent; color: var(--mp-muted); font: inherit; font-size: 11.5px; cursor: pointer; padding: 2px 6px; border-radius: 6px; }
+.${c}-dens:hover { background: var(--mp-hover); color: var(--mp-fg); }
+.${c}-row-dense { padding: 3px 10px; }
+.${c}-row-stale { color: var(--mp-primary); }
+.${c}-merged { border: 1px solid var(--mp-line); border-radius: 10px; padding: 8px 10px; }
+.${c}-merged-badge { font-size: 12px; color: var(--mp-accent-text); font-weight: 600; margin-bottom: 6px; }
+.${c}-merged-tog { border: 0; background: transparent; color: var(--mp-accent-text); font: inherit; font-size: 11.5px; cursor: pointer; padding: 0; text-decoration: underline; }
+.${c}-merged-body { margin-top: 8px; max-height: 220px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+.${c}-merged-item { font-size: 11.5px; line-height: 1.55; color: var(--mp-muted); border-top: 1px dashed var(--mp-line); padding-top: 6px; white-space: pre-wrap; word-break: break-word; }
+.${c}-merged-item b { color: var(--mp-accent-text); }
+.${c}-src { border: 0; background: transparent; color: var(--mp-accent-text); font: inherit; font-size: 11.5px; cursor: pointer; padding: 0; text-align: left; text-decoration: underline; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.${c}-heat { display: inline-flex; height: 5px; width: 44px; border-radius: 3px; overflow: hidden; flex: none; }
+.${c}-heat i { display: block; height: 100%; }
+.${c}-heat-hi { background: #3FB984; }
+.${c}-heat-mid { background: #D4A03C; }
+.${c}-heat-low { background: var(--mp-line); }
+.${c}-empty-go { display: flex; justify-content: center; gap: 8px; margin-top: 12px; }
+.${c}-detail { min-height: 0; overflow-y: auto; padding: 14px 14px 40px; border-left: 1px solid var(--mp-line); background: var(--mp-card); display: flex; flex-direction: column; gap: 12px; }
+.${c}-detail-h { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.${c}-detail-h b { font-size: 13px; font-weight: 600; color: var(--mp-fg); }
+.${c}-detail-meta { font-size: 11px; color: var(--mp-muted); font-variant-numeric: tabular-nums; }
+.${c}-detail-none { font-size: 12.5px; color: var(--mp-muted); padding: 18px 0; }
+.${c}-detail-where { font-size: 12px; color: var(--mp-muted); }
+.${c}-detail-c { font-size: 13px; line-height: 1.7; white-space: pre-wrap; word-break: break-word; color: var(--mp-fg); }
+.${c}-detail-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.${c}-detail-acts { display: flex; gap: 8px; margin-top: auto; padding-top: 10px; }
+.${c}-tag { padding: 1px 7px; border: 1px solid var(--mp-line); border-radius: 999px; line-height: 1.7; font-size: 12px; color: var(--mp-muted); }
 .${c}-empty { padding: 40px 0; text-align: center; font-size: 13px; color: var(--mp-muted); }
 .${c}-more { display: flex; justify-content: center; padding: 14px 0 4px; }
-.${c}-btn { height: 32px; padding: 0 16px; border: 1px solid var(--mp-line); border-radius: var(--mp-radius); background: var(--mp-bg); color: var(--mp-fg); font: inherit; font-size: 13px; cursor: pointer; }
+.${c}-btn { height: 30px; padding: 0 14px; border: 1px solid var(--mp-line); border-radius: 8px; background: var(--mp-bg); color: var(--mp-fg); font: inherit; font-size: 12.5px; cursor: pointer; }
 .${c}-btn:hover { border-color: var(--mp-primary); }
 .${c}-btn.pri { border-color: var(--mp-primary); background: var(--mp-primary); color: var(--mp-primary-fg); font-weight: 600; }
 .${c}-btn[disabled] { opacity: .45; cursor: default; }
 .${c}-err { color: var(--mp-accent-text); font-size: 12px; white-space: pre-wrap; }
 .${c}-notice { font-size: 12px; color: var(--mp-accent-text); }
-.${c}-scrim { position: absolute; inset: 0; z-index: 20; background: color-mix(in srgb, var(--mp-bg) 62%, transparent); backdrop-filter: blur(2px); display: flex; align-items: center; justify-content: center; padding: 32px; }
-.${c}-dlg { width: min(620px, 100%); max-height: 100%; overflow-y: auto; border: 1px solid var(--mp-glass-line); border-radius: var(--mp-radius); background: var(--mp-glass-fill); backdrop-filter: var(--mp-glass-blur); box-shadow: var(--mp-shadow); display: flex; flex-direction: column; }
-.${c}-dlg-h { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 18px 12px; border-bottom: 1px solid var(--mp-line); }
-.${c}-dlg-t { margin: 0; font: 600 16px/1.4 var(--mp-font-title); letter-spacing: -.01em; }
-.${c}-x { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border: 0; border-radius: var(--mp-radius); background: transparent; color: var(--mp-muted); cursor: pointer; }
-.${c}-x:hover { background: var(--mp-hover); color: var(--mp-fg); }
-.${c}-x svg { width: 16px; height: 16px; }
-.${c}-dlg-b { padding: 16px 18px 18px; display: flex; flex-direction: column; gap: 14px; }
-.${c}-ta { width: 100%; box-sizing: border-box; min-height: 132px; resize: vertical; padding: 11px 13px; border: 1px solid var(--mp-line); border-radius: var(--mp-radius); background: var(--mp-bg); color: var(--mp-fg); font: inherit; font-size: 13.5px; line-height: 1.62; outline: none; }
-.${c}-ta:focus { border-color: var(--mp-primary); }
-.${c}-hint { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; color: var(--mp-muted); }
-.${c}-chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 999px; background: var(--mp-card); border: 1px solid color-mix(in srgb, var(--mp-accent) 40%, transparent); color: var(--mp-accent-text); font-weight: 600; }
-.${c}-chip::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
-.${c}-warn { display: flex; gap: 9px; padding: 11px 13px; border-radius: var(--mp-radius); background: color-mix(in srgb, var(--mp-accent) 12%, transparent); color: var(--mp-fg); font-size: 12.5px; line-height: 1.55; }
-.${c}-warn svg { flex: none; width: 15px; height: 15px; margin-top: 1px; color: var(--mp-accent-text); }
-.${c}-warn b { font-weight: 600; }
-.${c}-warn p { margin: 3px 0 0; color: var(--mp-muted); }
-.${c}-row { display: flex; gap: 10px; align-items: center; }
-.${c}-lbl { flex: none; font-size: 12.5px; color: var(--mp-muted); }
-.${c}-sel, .${c}-inp { min-width: 0; height: 32px; padding: 0 9px; border: 1px solid var(--mp-line); border-radius: var(--mp-radius); background: var(--mp-bg); color: var(--mp-fg); font: inherit; font-size: 13px; box-sizing: border-box; }
-.${c}-sel { flex: 1; }
-.${c}-inp { flex: 1; padding: 0 10px; }
-.${c}-inp.${c}-num { flex: none; width: 84px; }
-.${c}-sel:focus, .${c}-inp:focus { border-color: var(--mp-primary); outline: none; }
-.${c}-acts { display: flex; gap: 10px; justify-content: flex-end; padding-top: 2px; }
 `);
     }
 
@@ -529,13 +519,20 @@ ${dark} {
       const [query, setQuery] = React.useState('');
       const [error, setError] = React.useState(null);
       const [busy, setBusy] = React.useState(false);
-      const [writing, setWriting] = React.useState(false);
-      const [draft, setDraft] = React.useState({ content: '', tags: '', importance: 5, folder: '' });
-      const [folderTouched, setFolderTouched] = React.useState(false);
-      const [suggest, setSuggest] = React.useState(null);
-      const [formError, setFormError] = React.useState(null);
+      const [selected, setSelected] = React.useState(null);
+      const [showPrior, setShowPrior] = React.useState(false);
       const [notice, setNotice] = React.useState(null);
       const [hasMore, setHasMore] = React.useState(false);
+      const [overview, setOverview] = React.useState(null);
+      const [showArchived, setShowArchived] = React.useState(false);
+      const [dense, setDense] = React.useState(() => {
+        try { return window.localStorage.getItem('amp-dense') === '1'; } catch { return false; }
+      });
+      const [activeTag, setActiveTag] = React.useState('');
+      const searchRef = React.useRef(null);
+      const [ovCollapsed, setOvCollapsed] = React.useState(() => {
+        try { return window.localStorage.getItem('amp-overview-collapsed') === '1'; } catch { return false; }
+      });
       const seq = React.useRef(0);
       const itemsRef = React.useRef([]);
       const [seenTick, setSeenTick] = React.useState(0);
@@ -574,7 +571,7 @@ ${dark} {
         }
       }, [api]);
 
-      const load = React.useCallback(async (q, folder, append = false) => {
+      const load = React.useCallback(async (q, folder, append = false, arch = false) => {
         if (!api) return;
         const n = ++seq.current;
         setBusy(true);
@@ -592,13 +589,19 @@ ${dark} {
           const offset = append ? itemsRef.current.length : 0;
           const input = { limit: PAGE, offset };
           if (folder) input.folder = folder;
-          const page = q && q.trim().length > 0
-            ? await api.search({ ...input, query: q.trim() })
-            : await api.list(input);
+          let page;
+          if (arch && !(q && q.trim())) {
+            page = await api.archived(input);
+          } else if (q && q.trim()) {
+            page = await api.search({ ...input, query: q.trim() });
+          } else {
+            page = await api.list(input);
+          }
           if (seq.current !== n) return;
           const next = append ? [...itemsRef.current, ...page.items] : page.items;
           itemsRef.current = next;
           setItems(next);
+          setOverview(!arch && (!q || !q.trim()) ? (page.overview || null) : null);
           setHasMore(page.items.length === PAGE);
         } catch (e) {
           if (seq.current === n) fail(e);
@@ -628,28 +631,6 @@ ${dark} {
         };
       }, [load, loadFolders]);
 
-      // Live folder/tag inference while the draft is being typed.
-      React.useEffect(() => {
-        if (!writing || !api) return undefined;
-        const content = draft.content.trim();
-        if (content.length < 6) {
-          setSuggest(null);
-          return undefined;
-        }
-        const timer = setTimeout(() => {
-          api.suggest({ content })
-            .then((res) => setSuggest(res))
-            .catch(() => setSuggest(null));
-        }, SUGGEST_DEBOUNCE_MS);
-        return () => clearTimeout(timer);
-      }, [writing, draft.content, api]);
-
-      // Fill the folder from the suggestion unless one was already chosen.
-      React.useEffect(() => {
-        if (!suggest || folderTouched) return;
-        if (suggest.suggestedFolder) setDraft((d) => (d.folder ? d : { ...d, folder: suggest.suggestedFolder }));
-      }, [suggest, folderTouched]);
-
       const activeFolder = React.useMemo(() => {
         for (const g of folders) {
           const hit = g.items.find((f) => f.name === view);
@@ -658,16 +639,44 @@ ${dark} {
         return null;
       }, [folders, view]);
 
-      const onSearch = () => { void load(query, view); };
+      const onSearch = () => { void load(query, view, false, showArchived); };
       const onKey = (e) => { if (e.key === 'Enter') onSearch(); };
-      const onClear = () => { setQuery(''); void load('', view); };
-      const onMore = () => { void load(query, view, true); };
+      const onMore = () => { void load(query, view, true, showArchived); };
+
+      // Keyboard: / focuses search, Esc clears selection, 1-9 jumps to the
+      // first nine folders of the sidebar. Inert while typing in an input.
+      React.useEffect(() => {
+        const flat = folders.flatMap((g) => g.items);
+        const onGlobalKey = (e) => {
+          const tag = (e.target && e.target.tagName || '').toLowerCase();
+          if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+          if (e.key === '/') {
+            e.preventDefault();
+            if (searchRef.current) searchRef.current.focus();
+          } else if (e.key === 'Escape') {
+            setSelected(null);
+            setShowPrior(false);
+          } else if (/^[1-9]$/.test(e.key)) {
+            const target = flat[Number(e.key) - 1];
+            if (target) pick(target.name);
+          }
+        };
+        window.addEventListener('keydown', onGlobalKey);
+        return () => window.removeEventListener('keydown', onGlobalKey);
+      }, [folders]);
       const pick = (name) => {
         setView(name);
+        setSelected(null);
+        setShowArchived(false);
         if (name === '' && hasNew) {
           writeSeenAt(latestAt);
           setSeenTick((x) => x + 1);
         }
+      };
+      const openArchived = () => {
+        setShowArchived(true);
+        setSelected(null);
+        void load('', view, false, true);
       };
 
       const refreshAfterWrite = React.useCallback(async () => {
@@ -679,6 +688,7 @@ ${dark} {
         setBusy(true);
         try {
           await api.pin({ id: item.id, pinned });
+          setSelected((s) => (s && s.id === item.id ? { ...s, pinned } : s));
           await refreshAfterWrite();
         } catch (e) {
           fail(e);
@@ -687,61 +697,20 @@ ${dark} {
         }
       }, [api, fail, refreshAfterWrite]);
 
-      const bumpImportance = React.useCallback(async (item, delta) => {
-        const next = Math.min(10, Math.max(0, (Number(item.importance) || 0) + delta));
-        if (next === Number(item.importance)) return;
+      const restoreOne = React.useCallback(async (item) => {
         setBusy(true);
         try {
-          await api.update({ id: item.id, importance: next });
+          await api.restore({ id: item.id });
+          setSelected(null);
           await refreshAfterWrite();
+          if (showArchived) await load('', view, false, true);
+          setNotice(null);
         } catch (e) {
           fail(e);
         } finally {
           setBusy(false);
         }
-      }, [api, fail, refreshAfterWrite]);
-
-      const openWriter = () => {
-        setDraft({ content: '', tags: '', importance: 5, folder: view || '' });
-        setFolderTouched(false);
-        setSuggest(null);
-        setFormError(null);
-        setNotice(null);
-        setWriting(true);
-      };
-      const closeWriter = () => { setWriting(false); setFormError(null); setNotice(null); };
-
-      const onSave = async () => {
-        const content = draft.content.trim();
-        if (!api || !content) return;
-        if (!draft.folder) {
-          setFormError(t.pickFolderFirst);
-          return;
-        }
-        setBusy(true);
-        setFormError(null);
-        try {
-          const res = await api.insert({
-            content,
-            folder: draft.folder,
-            tags: draft.tags.trim(),
-            importance: Number(draft.importance) || 5,
-          });
-          setWriting(false);
-          setDraft({ content: '', tags: '', importance: 5, folder: '' });
-          setFolderTouched(false);
-          setSuggest(null);
-          setNotice(res && res.embedded === false && res.embedNote
-            ? t.embedFailed.replace('{note}', res.embedNote)
-            : null);
-          await loadFolders();
-          await load(query, view);
-        } catch (e) {
-          setFormError(e && e.message ? e.message : String(e));
-        } finally {
-          setBusy(false);
-        }
-      };
+      }, [api, fail, refreshAfterWrite, showArchived, view]);
 
       const total = stats ? stats.total : 0;
       const seenAt = React.useMemo(() => readSeenAt(), [seenTick]);
@@ -754,15 +723,23 @@ ${dark} {
         setSeenTick((x) => x + 1);
       }, [latestAt]);
       const allFolders = folders.flatMap((g) => g.items);
-      const feedTitle = view === '' ? t.allMemories : shortFolder(view);
-      const feedGroup = view === '' ? '' : groupOf(view);
-      const feedCount = view === '' ? total : (activeFolder ? activeFolder.count : items.length);
-      const emptyText = view !== ''
-        ? t.emptyFolder
-        : (query.trim().length > 0 ? t.emptySearch : t.empty);
+      const feedTitle = showArchived ? t.archivedTitle : (view === '' ? t.allMemories : shortFolder(view));
+      const feedGroup = showArchived ? '' : (view === '' ? '' : groupOf(view));
+      const feedCount = showArchived ? items.length : (view === '' ? total : (activeFolder ? activeFolder.count : items.length));
+      const emptyText = showArchived ? t.archivedEmpty
+        : (view !== ''
+          ? t.emptyFolder
+          : (query.trim().length > 0 ? t.emptySearch : t.empty));
 
       const countText = (n) => t.countUnit.replace('{n}', n);
 
+      const emptyNode = busy
+        ? h('div', { className: K('-empty') }, t.loading)
+        : h('div', { className: K('-empty') },
+          emptyText,
+          !showArchived && h('div', { className: K('-empty-go') },
+            h('button', { className: K('-tagc'), onClick: () => { setQuery(''); setView(''); setActiveTag(''); void load('', '', false, false); } }, t.allMemories),
+            h('button', { className: K('-tagc'), onClick: openArchived }, t.archivedTitle)));
       return h('div', { className: K('-panel') },
         styles(),
         h('header', { className: K('-head') },
@@ -776,16 +753,13 @@ ${dark} {
               h('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', 'aria-hidden': true },
                 h('circle', { cx: 11, cy: 11, r: 7 }), h('path', { d: 'M20 20l-4-4' })),
               h('input', {
+                ref: searchRef,
                 value: query,
                 placeholder: t.searchPlaceholder,
                 onChange: (e) => setQuery(e.target.value),
                 onKeyDown: onKey,
               }),
             ),
-            h('button', { className: K('-new'), onClick: openWriter },
-              h('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', 'aria-hidden': true },
-                h('path', { d: 'M12 5v14M5 12h14' })),
-              t.write),
           ),
         ),
         error && h('div', { className: K('-err'), style: { padding: '0 24px 8px' } }, error),
@@ -793,12 +767,19 @@ ${dark} {
         h('div', { className: K('-body') },
           h('nav', { className: K('-tree') },
             h('button', {
-              className: K('-f') + ' ' + K('-all') + (view === '' ? ' on' : ''),
+              className: K('-f') + ' ' + K('-all') + (view === '' && !showArchived ? ' on' : ''),
               onClick: () => pick(''),
               title: t.allMemories,
             },
               h('span', null, t.allMemories, hasNew ? h('b', { className: K('-badge') }, t.latest) : null),
               h('em', null, String(total))),
+            h('button', {
+              className: K('-f') + (showArchived ? ' on' : ''),
+              onClick: openArchived,
+              title: t.archivedTitle,
+            },
+              h('span', null, t.archivedTitle),
+              h('em', null, String(stats ? stats.archived : 0))),
             h('div', { className: K('-div') }),
             folders.map((g) => h('div', { key: g.name, className: K('-grp') },
               h('div', { className: K('-grp-h') }, h('span', null, g.name), h('span', null, String(g.total))),
@@ -809,8 +790,26 @@ ${dark} {
                 title: f.definition ? `${f.name}\n${f.definition}` : f.name,
               },
                 h('span', null, shortFolder(f.name)),
-                h('em', null, String(f.count)))),
+                f.heat && (f.heat.hi + f.heat.mid + f.heat.low) > 0 && h('span', { className: K('-heat') },
+                  h('i', { className: K('-heat-hi'), style: { width: `${(f.heat.hi / f.count) * 100}%` } }),
+                  h('i', { className: K('-heat-mid'), style: { width: `${(f.heat.mid / f.count) * 100}%` } }),
+                  h('i', { className: K('-heat-low'), style: { width: `${(f.heat.low / f.count) * 100}%` } }))),
             )),
+            stats && stats.topTags && stats.topTags.length > 0 && h('div', { className: K('-tagcloud') },
+              h('div', { className: K('-grp-h') }, h('span', null, t.tagCloudTitle)),
+              stats.topTags.flatMap((tt) => tt.tags.split(',').filter(Boolean))
+                .filter((tag, i, arr) => arr.indexOf(tag) === i).slice(0, 10)
+                .map((tag) => h('button', {
+                  key: tag,
+                  className: K('-tagc') + (activeTag === tag ? ' on' : ''),
+                  onClick: () => {
+                    const next = activeTag === tag ? '' : tag;
+                    setActiveTag(next);
+                    setSelected(null);
+                    void load(next ? `__tag__:${next}` : '', view, false, showArchived);
+                  },
+                }, `#${tag}`))),
+            ),
           ),
           h('div', { className: K('-feed') },
             h('div', { className: K('-feed-h') },
@@ -819,167 +818,162 @@ ${dark} {
                 feedGroup ? h('span', null, ' · ' + feedGroup) : null,
                 h('span', null, ' · ' + countText(feedCount)),
               ),
-              h('span', null, t.sortLatest),
+              h('button', {
+                className: K('-dens'),
+                onClick: () => {
+                  setDense((d) => {
+                    try { window.localStorage.setItem('amp-dense', d ? '0' : '1'); } catch {}
+                    return !d;
+                  });
+                },
+                title: t.denseToggle,
+              }, dense ? t.denseComfort : t.denseCompact),
+            ),
+            stats && h('div', { className: K('-health') },
+              h('span', { className: K('-health-i') + (stats.foldersWithOverview >= stats.foldersTotal ? '' : ' ' + K('-health-warn')) },
+                `${t.healthOv}: ${stats.foldersWithOverview}/${stats.foldersTotal}`),
+              h('button', {
+                className: K('-health-i') + ' ' + K('-health-btn') + (stats.neverHit > 0 ? ' ' + K('-health-stale') : ''),
+                title: t.healthNeverGo,
+                onClick: () => { setQuery('__never_hit__'); void load('__never_hit__', view); },
+              }, `${t.healthNever}: ${stats.neverHit}`),
+              h('span', { className: K('-health-i') },
+                `${t.healthArchived}: ${stats.archived}`),
+              stats.lastConsolidated && h('span', { className: K('-health-i') },
+                `${t.healthLast}: ${daysAgo(stats.lastConsolidated, lang)}`),
+            ),
+            view !== '' && !query.trim() && overview && h('div', { className: K('-ov') },
+              h('button', {
+                className: K('-ov-h'),
+                onClick: () => {
+                  setOvCollapsed((c) => {
+                    try { window.localStorage.setItem('amp-overview-collapsed', c ? '0' : '1'); } catch {}
+                    return !c;
+                  });
+                },
+                title: ovCollapsed ? t.ovExpand : t.ovCollapse,
+              },
+                h('span', { className: K('-ov-tag') }, t.ovTag),
+                h('span', { className: K('-ov-t') }, t.ovTitle),
+                h('span', { className: K('-ov-arrow') }, ovCollapsed ? '▸' : '▾')),
+              !ovCollapsed && h('div', { className: K('-ov-b') },
+                String(overview.content || '').replace(/^【总览[^】]*】[^：]*：?/, '').trim()),
             ),
             items.length === 0
-              ? h('div', { className: K('-empty') }, busy ? t.loading : emptyText)
-              : renderFeed(items, { t, lang, view, query, onPin: setPinned, onBump: bumpImportance }),
+              ? emptyNode
+              : renderFeed(items, { t, lang, view, query, selected, onSelect: setSelected, showArchived, dense }),
             hasMore && h('div', { className: K('-more') },
               h('button', { className: K('-btn'), disabled: busy, onClick: onMore }, t.more)),
           ),
-        ),
-        writing && h('div', {
-          className: K('-scrim'),
-          onClick: (e) => { if (e.target === e.currentTarget) closeWriter(); },
-        },
-          h('div', { className: K('-dlg') },
-            h('div', { className: K('-dlg-h') },
-              h('h2', { className: K('-dlg-t') }, t.writeTitle),
-              h('button', { className: K('-x'), onClick: closeWriter, title: t.close, 'aria-label': t.close },
-                h('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', 'aria-hidden': true },
-                  h('path', { d: 'M6 6l12 12M18 6L6 18' }))),
-            ),
-            h('div', { className: K('-dlg-b') },
-              h('textarea', {
-                className: K('-ta'),
-                value: draft.content,
-                placeholder: t.contentPlaceholder,
-                autoFocus: true,
-                onChange: (e) => setDraft((d) => ({ ...d, content: e.target.value })),
-              }),
-              h('div', { className: K('-hint') },
-                h('span', null, t.suggestedTo),
-                suggest && suggest.suggestedFolder
-                  ? h('span', { className: K('-chip') }, shortFolder(suggest.suggestedFolder))
-                  : h('span', null, suggest ? t.noSuggestion : ''),
-                suggest && suggest.suggestedTags
-                  ? h('span', null, suggest.suggestedTags.split(',').map((x) => `#${x}`).join(' '))
-                  : null,
-              ),
-              suggest && suggest.similarTo && h('div', { className: K('-warn') },
-                h('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
-                  h('path', { d: 'M12 4.5l8.5 15h-17z' }), h('path', { d: 'M12 10v4M12 17h.01' })),
-                h('div', null,
-                  h('b', null, t.similarWarn.replace('{score}', Number(suggest.similarTo.similarity).toFixed(2))),
-                  h('p', null, `${suggest.similarTo.folder || t.unfiled} · ${suggest.similarTo.preview}…`),
-                ),
-              ),
-              h('div', { className: K('-row') },
-                h('span', { className: K('-lbl') }, t.folderLabel),
-                h('select', {
-                  className: K('-sel'),
-                  value: draft.folder,
-                  onChange: (e) => {
-                    setFolderTouched(true);
-                    setDraft((d) => ({ ...d, folder: e.target.value }));
-                  },
-                },
-                  h('option', { value: '' }, t.folderPick),
-                  allFolders.map((f) => h('option', { key: f.name, value: f.name }, f.name))),
-              ),
-              h('div', { className: K('-row') },
-                h('input', {
-                  className: K('-inp'),
-                  value: draft.tags,
-                  placeholder: t.tagsPlaceholder,
-                  onChange: (e) => setDraft((d) => ({ ...d, tags: e.target.value })),
-                }),
-                h('span', { className: K('-lbl') }, t.importance),
-                h('input', {
-                  className: K('-inp') + ' ' + K('-num'),
-                  type: 'number', min: 0, max: 10,
-                  value: draft.importance,
-                  onChange: (e) => setDraft((d) => ({ ...d, importance: e.target.value })),
-                }),
-              ),
-              formError && h('div', { className: K('-err') }, formError),
-              h('div', { className: K('-acts') },
-                h('button', { className: K('-btn'), onClick: closeWriter }, t.cancel),
-                h('button', {
-                  className: K('-btn') + ' pri',
-                  disabled: busy || !draft.content.trim() || !draft.folder,
-                  onClick: onSave,
-                }, t.save),
-              ),
-            ),
-          ),
+          renderDetail(selected, { t, lang, query, onPin: setPinned, busy, showArchived, onRestore: restoreOne }),
         ),
       );
     }
 
-    /** Pinned memories get their own section with a divider; the rest read
-     *  newest-first below it. */
+    /** Middle list: one compact row per entry. Pinned first (divider), then
+     *  newest-first. Row = title line (clamped) + time. No importance, no hits. */
     function renderFeed(items, env) {
-      const { t, lang, view, query, onPin, onBump } = env;
-      const pinned = items.filter((item) => item.pinned === true);
-      const rest = items.filter((item) => item.pinned !== true);
+      const { t, lang, view, query, selected, onSelect, showArchived } = env;
+      const pinned = showArchived ? [] : items.filter((item) => item.pinned === true);
+      const rest = showArchived ? items : items.filter((item) => item.pinned !== true);
       const rows = [];
       if (pinned.length > 0) {
         rows.push(h('div', { className: K('-sec-h') },
           h('i', { className: K('-sec-bar') }),
-          h('b', null, t.pinnedSection),
+          h('b', null, t.pin),
           h('span', { className: K('-sec-n') }, String(pinned.length)),
         ));
-        rows.push(h('div', { className: K('-grid') + ' ' + K('-grid-pinned') },
-          pinned.map((item) => card(item, { t, lang, view, query, onPin, onBump }))));
-        if (rest.length > 0) {
-          rows.push(h('div', { className: K('-sec-div') }));
-        }
+        rows.push(h('div', { className: K('-rows') + ' ' + K('-rows-pinned') },
+          pinned.map((item) => row(item, { t, lang, view, query, selected, onSelect }))));
       }
       if (rest.length > 0) {
         if (pinned.length > 0) {
-          rows.push(h('div', { className: K('-sec-h') },
-            h('i', { className: K('-sec-bar') }),
-            h('b', null, t.latestSection),
-            h('span', { className: K('-sec-n') }, String(rest.length)),
-          ));
+          rows.push(h('div', { className: K('-sec-div') }));
         }
-        rows.push(h('div', { className: K('-grid') },
-          rest.map((item) => card(item, { t, lang, view, query, onPin, onBump }))));
+        rows.push(h('div', { className: K('-rows') },
+          rest.map((item) => row(item, { t, lang, view, query, selected, onSelect }))));
       }
       return rows;
     }
 
-    function card(item, env) {
-      const { t, lang, view, query, onPin, onBump } = env;
-      const pinned = item.pinned === true;
-      const imp = Number(item.importance) || 0;
-      return h('article', { key: item.id, className: K('-card') + (pinned ? ' ' + K('-pinned') : '') },
-        h('div', { className: K('-tools') },
-          h('button', {
-            className: K('-tool') + (pinned ? ' on' : ''),
-            title: pinned ? t.unpin : t.pin,
-            'aria-label': pinned ? t.unpin : t.pin,
-            onClick: () => { void onPin(item, !pinned); },
-          },
-            h('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
-              h('path', { d: 'M9 4h6l-1 6 3 3H7l3-3z' }),
-              h('path', { d: 'M12 13v7' })),
-          ),
-          h('div', { className: K('-step') },
-            h('button', {
-              className: K('-tool'),
-              title: '-1', 'aria-label': '-1',
-              disabled: imp <= 0,
-              onClick: () => { void onBump(item, -1); },
-            }, '\u2212'),
-            h('span', { className: K('-imp') }, `I${imp}`),
-            h('button', {
-              className: K('-tool'),
-              title: '+1', 'aria-label': '+1',
-              disabled: imp >= 10,
-              onClick: () => { void onBump(item, 1); },
-            }, '+'),
-          ),
+    /** One compact list row. Stale = never hit and older than 60 days. */
+    function row(item, env) {
+      const { t, lang, view, query, selected, onSelect, dense } = env;
+      const isSel = selected && selected.id === item.id;
+      const title = String(item.content || '').replace(/\s+/g, ' ').trim();
+      const stale = (Number(item.hits) || 0) === 0 && ageDaysOf(item.createdAt) > 60;
+      return h('button', {
+        key: item.id,
+        className: K('-row') + (isSel ? ' ' + K('-row-sel') : '') + (item.pinned ? ' ' + K('-row-pinned') : '') + (dense ? ' ' + K('-row-dense') : ''),
+        onClick: () => onSelect(item),
+        title: title,
+      },
+        view === '' && h('span', { className: K('-row-where') }, item.folder ? shortFolder(item.folder) : t.unfiled),
+        h('span', { className: K('-row-c') }, highlight(title, query)),
+        h('span', { className: K('-row-t') + (stale ? ' ' + K('-row-stale') : '') },
+          stale ? `${daysAgo(item.createdAt, lang)} · ${t.staleMark}` : daysAgo(item.createdAt, lang)),
+      );
+    }
+
+    function ageDaysOf(iso) {
+      const t = Date.parse(iso);
+      if (!Number.isFinite(t)) return 0;
+      return Math.max(0, Math.round((Date.now() - t) / 86400000));
+    }
+
+    /** Right detail column: full text of the selected entry + actions. */
+    function renderDetail(sel, env) {
+      const { t, lang, query, onPin, busy, showArchived, onRestore } = env;
+      if (!sel) {
+        return h('aside', { className: K('-detail') + ' ' + K('-detail-empty') },
+          h('div', { className: K('-detail-h') }, h('b', null, t.detailTitle)),
+          h('div', { className: K('-detail-none') }, t.detailEmpty),
+        );
+      }
+      const pinned = sel.pinned === true;
+      const mergedFrom = String(sel.mergedFrom || '');
+      const priorParts = mergedFrom ? mergedFrom.split('|').filter((p) => p.trim().length > 0) : [];
+      const imp = Number(sel.importance) || 0;
+      const impTier = imp >= 8 ? t.impHigh : imp >= 4 ? t.impMid : t.impLow;
+      return h('aside', { className: K('-detail') },
+        h('div', { className: K('-detail-h') },
+          h('b', null, t.detailTitle),
+          h('span', { className: K('-detail-meta') },
+            `${daysAgo(sel.createdAt, lang)} · ${impTier}`),
         ),
-        view === '' && h('div', { className: K('-where') }, item.folder || t.unfiled),
-        h('div', { className: K('-c') }, highlight(item.content, query)),
-        h('div', { className: K('-m') },
-          item.tags && item.tags.split(',').filter(Boolean).map((tag) =>
-            h('span', { key: tag, className: K('-tag') }, tag.trim())),
-          h('span', { className: K('-m-right') },
-            h('span', null, `hits ${item.hits}`),
-            h('span', null, daysAgo(item.createdAt, lang))),
+        h('div', { className: K('-detail-where') }, sel.folder || t.unfiled),
+        h('div', { className: K('-detail-c') }, highlight(sel.content, query)),
+        priorParts.length > 0 && h('div', { className: K('-merged') },
+          h('div', { className: K('-merged-badge') }, t.mergedBadge.replace('{n}', String(priorParts.length))),
+          h('button', {
+            className: K('-merged-tog'),
+            onClick: () => setShowPrior((s) => !s),
+          }, showPrior ? t.mergedHide : t.mergedView),
+          showPrior && h('div', { className: K('-merged-body') },
+            priorParts.map((p, i) => h('div', { key: i, className: K('-merged-item') },
+              h('b', null, `#${i + 1}`), ' ', p)))),
+        sel.sourcePath && h('button', {
+          className: K('-src'),
+          title: sel.sourcePath,
+          onClick: () => {
+            try { window.open(`file:///${sel.sourcePath.replace(/\\/g, '/')}`); } catch {}
+          },
+        }, `${t.srcOpen} ${sel.sourcePath.split(/[\\/]/).pop()}`),
+        (sel.tags && sel.tags.split(',').filter(Boolean).length > 0) && h('div', { className: K('-detail-tags') },
+          sel.tags.split(',').filter(Boolean).map((tag) =>
+            h('span', { key: tag, className: K('-tag') }, tag.trim()))),
+        h('div', { className: K('-detail-acts') },
+          showArchived
+            ? h('button', {
+                className: K('-btn') + ' pri',
+                disabled: busy,
+                onClick: () => { void onRestore(sel); },
+              }, t.restore)
+            : h('button', {
+                className: K('-btn') + (pinned ? ' pri' : ''),
+                disabled: busy,
+                onClick: () => { void onPin(sel, !pinned); },
+              }, pinned ? t.unpin : t.pin),
         ),
       );
     }
@@ -1060,10 +1054,9 @@ ${dark} {
           folders: () => call('folders'),
           list: (input) => call('list', input),
           search: (input) => call('search', input),
-          suggest: (input) => call('suggest', input),
-          insert: (input) => call('insert', input),
           pin: (input) => call('pin', input),
-          update: (input) => call('update', input),
+          archived: (input) => call('archived', input),
+          restore: (input) => call('restore', input),
         };
 
         ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({

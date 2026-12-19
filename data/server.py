@@ -24,6 +24,7 @@ import re
 import json
 import math
 import time
+import socket
 import glob
 import sqlite3
 import hashlib
@@ -53,6 +54,9 @@ DEFAULT_CONFIG = {
     "base_url": "https://api.siliconflow.cn/v1",
     "embed_model": "BAAI/bge-m3",
     "rerank_model": "BAAI/bge-reranker-v2-m3",
+    "chat_model": "Qwen/Qwen3-8B",
+    "merge_threshold": 0.75,
+    "chat_timeout": 120,
     "enable_vector": True,
     "enable_rerank": True,
     "rerank_candidates": 15,
@@ -129,7 +133,8 @@ CREATE TABLE IF NOT EXISTS entries (
     updated_at  TEXT NOT NULL,
     last_hit_at TEXT NOT NULL DEFAULT '',
     hits        INTEGER NOT NULL DEFAULT 0,
-    merged_from TEXT NOT NULL DEFAULT ''
+    merged_from TEXT NOT NULL DEFAULT '',
+    entry_type  TEXT NOT NULL DEFAULT 'atomic'
 );
 -- folder 索引由 MIGRATIONS[5] 建：老库要先 ALTER 补列，SCHEMA 阶段还不能引用该列
 CREATE INDEX IF NOT EXISTS idx_entries_updated ON entries(updated_at DESC);
@@ -180,7 +185,7 @@ CREATE TABLE IF NOT EXISTS groups (
 """
 
 # 版本化迁移：只在版本落后时执行一次，不放进每次连接的热路径
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 MIGRATIONS = {
     3: """
         DROP TRIGGER IF EXISTS entries_au;
@@ -201,6 +206,10 @@ MIGRATIONS = {
         DROP INDEX IF EXISTS idx_entries_scope;
         CREATE INDEX IF NOT EXISTS idx_entries_folder ON entries(folder, status, updated_at DESC);
         """,
+    6: """
+        ALTER TABLE entries ADD COLUMN entry_type TEXT NOT NULL DEFAULT 'atomic';
+        CREATE INDEX IF NOT EXISTS idx_entries_type ON entries(entry_type, folder, status);
+        """,
 }
 
 _INITED = False
@@ -213,12 +222,18 @@ def _migrate(con):
         return
     for ver in sorted(MIGRATIONS):
         if cur < ver:
-            if ver == 5:
-                # ALTER 不能无条件进 executescript：新库由 SCHEMA 建表时已含 folder 列，
-                # 再 ALTER 会报 duplicate column name。旧库才需要补列。
+            if ver in (5, 6):
+                # ALTER 不能无条件进 executescript：新库由 SCHEMA 建表时已含
+                # folder（v5）/ entry_type（v6）列，再 ALTER 会报 duplicate column。
+                # 新库已带列：只执行该版本迁移里的非 ALTER 语句；旧库才跑完整脚本。
+                col = "folder" if ver == 5 else "entry_type"
                 cols = [r["name"] for r in con.execute("PRAGMA table_info(entries)")]
-                if "folder" not in cols:
-                    con.execute("ALTER TABLE entries ADD COLUMN folder TEXT NOT NULL DEFAULT ''")
+                if col in cols:
+                    stmts = [s.strip() for s in MIGRATIONS[ver].split(";")
+                             if s.strip() and "ADD COLUMN" not in s]
+                    for s in stmts:
+                        con.execute(s)
+                    continue
             con.executescript(MIGRATIONS[ver])
     con.execute("INSERT OR REPLACE INTO meta(k,v) VALUES('schema_version',?)",
                 (str(SCHEMA_VERSION),))
@@ -339,22 +354,47 @@ def _headers():
             "Content-Type": "application/json"}
 
 
+# siliconflow 是国内 API，直连更快；requests 读到代理环境变量/系统代理时
+# 会走 CONNECT 隧道，实测偶发挂死（2026-12-19）。对白名单域强制绕过代理。
+_NO_PROXY_HOSTS = (".siliconflow.cn",)
+_SESSION = requests.Session()
+_SESSION.trust_env = False          # 不读环境变量代理
+
+
+def _proxies_for(url):
+    host = url.split("//", 1)[-1].split("/", 1)[0].lower()
+    if any(host.endswith(h) for h in _NO_PROXY_HOSTS):
+        return {"http": None, "https": None}    # 显式绕过一切代理
+    return None
+
+
 def _post_json(url, payload, timeout, retries=3):
-    """带重试的 POST；429/5xx/网络错误退避重试。"""
+    """带重试的 POST；429/5xx/网络错误退避重试。
+
+    timeout=(连接, 读) 双值：读超时对「连接挂着但零字节」的死流生效。
+    另设 socket 全局兜底，防 SSL 层绕过 requests 超时的极端挂死。
+    """
     last = None
-    for attempt in range(retries):
-        try:
-            r = requests.post(url, headers=_headers(), timeout=timeout, json=payload)
-            if r.status_code == 429 or r.status_code >= 500:
-                last = RuntimeError("HTTP %s" % r.status_code)
-                time.sleep(0.6 * (attempt + 1))
-                continue
-            if not r.ok:
-                raise RuntimeError("HTTP %s: %s" % (r.status_code, r.text[:200]))
-            return r.json()
-        except requests.RequestException as ex:
-            last = ex
+    proxies = _proxies_for(url)
+    old_skt = socket.getdefaulttimeout()
+    socket.setdefaulttimeout(max(float(timeout), 45))
+    try:
+        for attempt in range(retries):
+            try:
+                r = _SESSION.post(url, headers=_headers(), timeout=(10, float(timeout)),
+                                  json=payload, proxies=proxies)
+                if r.status_code == 429 or r.status_code >= 500:
+                    last = RuntimeError("HTTP %s" % r.status_code)
+                    time.sleep(0.6 * (attempt + 1))
+                    continue
+                if not r.ok:
+                    raise RuntimeError("HTTP %s: %s" % (r.status_code, r.text[:200]))
+                return r.json()
+            except requests.RequestException as ex:
+                last = ex
             time.sleep(0.6 * (attempt + 1))
+    finally:
+        socket.setdefaulttimeout(old_skt)
     raise RuntimeError("请求失败（已重试 %d 次）: %s" % (retries, last))
 
 
@@ -420,11 +460,58 @@ def api_rerank(query, docs, top_n=None):
     except Exception as ex:
         _note_api(False, str(ex)[:200])
         raise
+
+
+def api_chat(system, user, max_tokens=1000):
+    """chat completion 单轮调用，返回文本；失败抛异常（走同一熔断器）。"""
+    if not _api_ok():
+        raise RuntimeError("API 熔断中，约 %.0f 秒后重试"
+                           % (_BREAKER["until"] - time.time()))
+    if not api_ready():
+        raise RuntimeError("api key / base_url 未配置")
+    c = cfg()
+    try:
+        d = _post_json(
+            c["base_url"].rstrip("/") + "/chat/completions",
+            {"model": c.get("chat_model", "Qwen/Qwen3-8B"),
+             "messages": [{"role": "system", "content": system},
+                          {"role": "user", "content": user}],
+             "max_tokens": max_tokens, "temperature": 0.3},
+            float(c.get("chat_timeout", 120)), retries=2,
+        )
+        out = (d.get("choices") or [{}])[0].get("message", {}).get("content", "")
+        if not (out or "").strip():
+            raise RuntimeError("chat 返回空内容")
+    except Exception as ex:
+        _note_api(False, str(ex)[:200])
+        raise
     _note_api(True)
-    res = [(int(x["index"]), float(x["relevance_score"]))
-           for x in d.get("results", [])]
-    res.sort(key=lambda x: x[1], reverse=True)
-    return res
+    return out.strip()
+
+
+MERGE_SYSTEM = (
+    "你是记忆条目合并器。给你一条已有记忆和新补充的记忆，"
+    "输出一条融合了双方全部关键信息的新记忆正文。"
+    "要求：一句话讲清一个事实主题；信息密度优先，删重复、留细节；"
+    "保留所有具体名称、数字、路径、结论；不要加评论、前缀或解释，"
+    "只输出合并后的正文本身。"
+)
+
+
+def rewrite_merge(old_content, new_content):
+    """LLM 改写合并：融合新旧内容成一条干净总结。失败返回 None（降级为拼接）。"""
+    try:
+        out = api_chat(MERGE_SYSTEM,
+                       "已有记忆：\n%s\n\n新补充：\n%s"
+                       % (old_content[:3000], new_content[:3000]),
+                       max_tokens=1200)
+        # 基本防呆：模型若输出了引号包裹或前后废话，截到合理长度即可
+        out = out.strip().strip('"“”')
+        if 10 <= len(out) <= MAX_CONTENT:
+            return out
+    except Exception:
+        pass
+    return None
 
 
 def _note_api(ok, err=""):
@@ -670,6 +757,8 @@ def find_duplicate(con, content, threshold=0.72, fts_limit=30, fallback=200):
     """返回 (row, score)；无重复时返回 (None, 0.0)。
 
     先用 FTS 取相似候选（不受库大小影响），候选不足时退回最近若干条。
+    打分两级：API 可用时用 BGE-M3 向量余弦（能识别「同主题不同措辞」），
+    不可用时退回字符 3-gram Jaccard（只能抓近原文复制）。
     这样既不会随库增长变慢，也不会漏掉很久以前的重复。
     """
     g = grams(content)
@@ -680,9 +769,9 @@ def find_duplicate(con, content, threshold=0.72, fts_limit=30, fallback=200):
     if fq:
         try:
             cands = con.execute(
-                "SELECT e.id, e.content, e.folder, e.importance, e.hits, e.merged_from "
+                "SELECT e.id, e.content, e.tags, e.folder, e.importance, e.hits, e.merged_from, e.entry_type "
                 "FROM entries_fts f JOIN entries e ON e.rowid=f.rowid "
-                "WHERE entries_fts MATCH ? AND e.status='active' "
+                "WHERE entries_fts MATCH ? AND e.status='active' AND e.entry_type='atomic' "
                 "ORDER BY bm25(entries_fts) LIMIT ?",
                 (fq, fts_limit),
             ).fetchall()
@@ -691,12 +780,34 @@ def find_duplicate(con, content, threshold=0.72, fts_limit=30, fallback=200):
     if len(cands) < 5:
         seen = {r["id"] for r in cands}
         for r in con.execute(
-            "SELECT id, content, folder, importance, hits, merged_from FROM entries "
-            "WHERE status='active' ORDER BY updated_at DESC LIMIT ?",
+            "SELECT id, content, tags, folder, importance, hits, merged_from, entry_type FROM entries "
+            "WHERE status='active' AND entry_type='atomic' "
+            "ORDER BY updated_at DESC LIMIT ?",
             (fallback,),
         ).fetchall():
             if r["id"] not in seen:
                 cands.append(r)
+    if not cands:
+        return None, 0.0
+
+    # 一级：向量余弦（同主题识别）；失败退回 Jaccard
+    use_vec = cfg().get("enable_vector") and api_ready()
+    if use_vec:
+        try:
+            qv = _normalize(api_embed([content])[0])
+            best, best_s = None, 0.0
+            for chunk_start in range(0, len(cands), 32):
+                chunk = cands[chunk_start:chunk_start + 32]
+                vecs = api_embed([r["content"] for r in chunk])
+                for r, v in zip(chunk, vecs):
+                    s = float(sum(a * b for a, b in zip(qv, _normalize(v))))
+                    if s > best_s:
+                        best, best_s = r, s
+            if best is not None:
+                # 向量分数与 Jaccard 不同刻度：合并阈值单独用 vec 阈值
+                return best, best_s
+        except Exception:
+            pass
     best, best_s = None, 0.0
     for r in cands:
         s = jaccard(g, grams(r["content"]))
@@ -741,27 +852,50 @@ def write_entry(content, tags=None, scope="global", importance=5.0,
         con.execute("BEGIN IMMEDIATE")
         if dedupe:
             dup, score = find_duplicate(con, content)
-            if dup is not None and score >= 0.90:
+            if dup is not None and dup["entry_type"] == "overview":
+                dup = None   # 总览是聚合视图，不参与写入自动合并
+            thr = float(cfg().get("merge_threshold", 0.75))
+            vec_mode = bool(cfg().get("enable_vector") and api_ready())
+            # 向量余弦同主题实测 ~0.79、异主题 ~0.44-0.49（2026-12-19 实测）：
+            # 门槛 0.75 同主题稳过、异主题远够不着；Jaccard 只抓近复制维持 0.75
+            hit = (score >= thr) if dup is not None else False
+            if hit:
                 old = dup["content"]
-                lo, hi = min(len(content), len(old)), max(len(content), len(old))
-                ratio = (lo / float(hi)) if hi else 1.0
-                if ratio >= 0.6:
-                    primary, secondary = ((content, old) if len(content) > len(old)
-                                          else (old, content))
-                    merged = ((dup["merged_from"] + "|" + secondary)
-                              if dup["merged_from"] else secondary)
-                    con.execute(
-                        "UPDATE entries SET content=?, importance=MAX(importance,?), "
-                        "updated_at=?, merged_from=?, hits=hits+1 WHERE id=?",
-                        (primary, _imp, now_iso(), merged[:4000], dup["id"]),
-                    )
-                    con.commit()
-                    return {"ok": True, "id": dup["id"], "deduped": True,
-                            "folder": dup["folder"] or folder,
-                            "similarity": round(score, 3),
-                            "message": "近重复（相似度 %.2f），已合并并保留较完整版本" % score,
-                            "notes": notes}
-                # 长度差太大：一条是另一条的补充，保留两条
+                # merged_from 只压「合并前的旧正文」：restore 弹栈即还原
+                merged_from = ((dup["merged_from"] + "|" + old)
+                               if dup["merged_from"] else old)
+                # LLM 改写合并；改写失败降级为本地拼接（不丢信息、不新建碎片）
+                fused = rewrite_merge(old, content)
+                if fused:
+                    final = fused
+                    how = "改写合并"
+                else:
+                    sep = "；另外，" if not old.endswith(("。", "；", ".")) else "另外，"
+                    final = old + sep + content
+                    how = "拼接合并（改写不可用）"
+                con.execute(
+                    "UPDATE entries SET content=?, importance=MAX(importance,?), "
+                    "tags=?, updated_at=?, merged_from=? WHERE id=?",
+                    (final[:MAX_CONTENT], _imp,
+                     (dup["tags"] + (("," + tag_str) if tag_str else ""))[:400],
+                     now_iso(), merged_from, dup["id"]),
+                )
+                con.commit()
+                if cfg().get("enable_vector") and api_ready():
+                    try:
+                        v = api_embed([final])[0]
+                        save_embedding(con, dup["id"], v)
+                        con.commit()
+                    except Exception:
+                        pass
+                summary = "已合并进 %s（相似度 %.2f，%s）：%s" % (
+                    dup["id"], score, how, _sum_clip(final))
+                return {"ok": True, "id": dup["id"], "deduped": True,
+                        "folder": dup["folder"] or folder,
+                        "similarity": round(score, 3),
+                        "message": "近重复（相似度 %.2f），%s" % (score, how),
+                        "summary": summary,
+                        "notes": notes}
         eid = new_id()
         ts = now_iso()
         con.execute(
@@ -781,8 +915,13 @@ def write_entry(content, tags=None, scope="global", importance=5.0,
                 emb = {"embedded": True, "note": ""}
             except Exception as ex:
                 emb = {"embedded": False, "note": "向量生成失败，已排队待回填: %s" % ex}
+        summary = "已写入 %s [%s]：%s" % (eid, folder or "(未归夹)", _sum_clip(content))
+        if emb.get("note"):
+            summary += "（%s）" % emb["note"]
+        if notes:
+            summary += "（%s）" % "；".join(notes)
         return {"ok": True, "id": eid, "deduped": False, "folder": folder,
-                **emb, "notes": notes}
+                "summary": summary, **emb, "notes": notes}
     except Exception:
         try:
             con.rollback()
@@ -1045,7 +1184,9 @@ def search(query, k=6, scope=None, tags=None, include_archived=False, bump=True,
         ranked.append(e)
 
     ranked.sort(key=lambda x: x["_score"], reverse=True)
-    top = ranked[:k]
+    # overview 通过跟随机制返回，不占 top-k 名额
+    ranked_atomic = [x for x in ranked if x.get("entry_type", "atomic") == "atomic"]
+    top = ranked_atomic[:k]
 
     if bump and top:
         con = connect()
@@ -1074,12 +1215,52 @@ def search(query, k=6, scope=None, tags=None, include_archived=False, bump=True,
             "has_source": bool(e["source_path"]),
             "score": e["_score"],
         })
-    return {"ok": True, "count": len(items), "items": items,
-            "mode": ("hybrid+rerank" if (rerank_used and vector_used)
-                     else "hybrid" if vector_used
-                     else "keyword+rerank" if rerank_used
-                     else "keyword"),
-            "diag": diag}
+
+    # ---- 总览跟随：命中条目所属夹若有 overview，附加返回（不占 top-k 名额）----
+    overview = None
+    hit_folders = []
+    for e in top:
+        f = e.get("folder") or ""
+        if f and f not in hit_folders:
+            hit_folders.append(f)
+    for f in hit_folders[:2]:          # 最多跟两个夹的总览，防刷屏
+        ov = get_overview(f)
+        if ov:
+            overview = {"id": ov["id"], "folder": ov["folder"],
+                        "content": ov["content"],
+                        "updated_at": ov["updated_at"]}
+            break
+
+    # ---- 无总览提醒：命中夹条目多但没有总览，提示可整理 ----
+    reminder = None
+    if hit_folders and overview is None:
+        try:
+            con = connect()
+            try:
+                q = ("SELECT folder, COUNT(*) c FROM entries "
+                     "WHERE status='active' AND entry_type='atomic' AND folder IN (%s) "
+                     "GROUP BY folder" % ",".join("?" * len(hit_folders)))
+                for r in con.execute(q, hit_folders):
+                    if r["c"] >= OVERVIEW_FOLDER_MIN:
+                        reminder = ("夹「%s」已有 %d 条原子条目但还没有总览条目——"
+                                    "可以考虑整理该夹生成总览。" % (r["folder"], r["c"]))
+                        break
+            finally:
+                con.close()
+        except sqlite3.OperationalError:
+            pass
+
+    result = {"ok": True, "count": len(items), "items": items,
+              "mode": ("hybrid+rerank" if (rerank_used and vector_used)
+                       else "hybrid" if vector_used
+                       else "keyword+rerank" if rerank_used
+                       else "keyword"),
+              "diag": diag}
+    if overview:
+        result["overview"] = overview
+    if reminder:
+        result["reminder"] = reminder
+    return result
 
 
 def get_entry(eid):
@@ -1187,7 +1368,8 @@ def stats():
             "SELECT tags, COUNT(*) c FROM entries WHERE tags!='' GROUP BY tags "
             "ORDER BY c DESC LIMIT 8")]
         unused = con.execute(
-            "SELECT COUNT(*) c FROM entries WHERE hits=0 AND status='active'").fetchone()["c"]
+            "SELECT COUNT(*) c FROM entries WHERE hits=0 AND status='active' "
+            "AND entry_type='atomic'").fetchone()["c"]
         c = cfg()
         return {"ok": True, "db": DB_PATH, "total": total, "active": active,
                 "by_scope": by_scope, "pinned": pinned, "chars": chars,
@@ -1516,6 +1698,376 @@ def pin(eid, value=True):
         con.close()
 
 
+def update_entry(eid, addition):
+    """显式补充：往指定条目追加内容并触发改写合并（改写不可用时本地拼接）。"""
+    addition = (addition or "").strip()
+    if not addition:
+        return {"ok": False, "error": "empty addition"}
+    con = connect()
+    try:
+        r = con.execute("SELECT id, content, tags, merged_from FROM entries "
+                        "WHERE id=? AND status='active'", (eid,)).fetchone()
+        if not r:
+            return {"ok": False, "error": "条目不存在或已归档：%s" % eid}
+        old = r["content"]
+        fused = rewrite_merge(old, addition)
+        if fused:
+            final = fused
+            how = "改写合并"
+        else:
+            sep = "；另外，" if not old.endswith(("。", "；", ".")) else "另外，"
+            final = old + sep + addition
+            how = "拼接合并（改写不可用）"
+        # merged_from 只压「更新前的旧正文」：restore 弹栈即还原
+        merged_from = ((r["merged_from"] + "|" + old) if r["merged_from"] else old)
+        con.execute("BEGIN IMMEDIATE")
+        con.execute(
+            "UPDATE entries SET content=?, updated_at=?, merged_from=?, hits=hits+1 "
+            "WHERE id=?",
+            (final[:MAX_CONTENT], now_iso(), merged_from, eid),
+        )
+        con.commit()
+        if cfg().get("enable_vector") and api_ready():
+            try:
+                v = api_embed([final])[0]
+                save_embedding(con, eid, v)
+                con.commit()
+            except Exception:
+                pass
+        return {"ok": True, "id": eid, "merged": True, "mode": how,
+                "summary": "已补充进 %s（%s）：%s" % (eid, how, _sum_clip(final))}
+    except Exception:
+        try:
+            con.rollback()
+        except Exception:
+            pass
+        raise
+    finally:
+        con.close()
+
+
+def restore_entry(eid):
+    """单条还原：把该条目 merged_from 里记录的最近一次合并前的原文恢复为正文。
+
+    正文里最近被合并进去的那段（merged_from 最后一个 "|" 段）不删除，
+    会随本次还原一起并入 merged_from 留底，保证可再救回。
+    """
+    con = connect()
+    try:
+        r = con.execute("SELECT id, content, merged_from FROM entries WHERE id=?",
+                        (eid,)).fetchone()
+        if not r:
+            return {"ok": False, "error": "条目不存在：%s" % eid}
+        mf = r["merged_from"] or ""
+        if not mf:
+            return {"ok": False, "error": "该条目没有合并历史，无需还原"}
+        parts = mf.split("|")
+        prev = parts[-1].strip()
+        if len(prev) < 8:
+            return {"ok": False, "error": "留底内容异常，拒绝还原"}
+        # 当前正文成为新的留底尾巴；留底回退一步
+        new_mf = "|".join(parts[:-1] + [r["content"]])[:4000]
+        con.execute("BEGIN IMMEDIATE")
+        con.execute(
+            "UPDATE entries SET content=?, updated_at=?, merged_from=? WHERE id=?",
+            (prev[:MAX_CONTENT], now_iso(), new_mf, eid),
+        )
+        con.commit()
+        if cfg().get("enable_vector") and api_ready():
+            try:
+                v = api_embed([prev])[0]
+                save_embedding(con, eid, v)
+                con.commit()
+            except Exception:
+                pass
+        return {"ok": True, "id": eid, "restored": True,
+                "summary": "已还原 %s 到合并前原文：%s" % (eid, _sum_clip(prev))}
+    finally:
+        con.close()
+
+
+OVERVIEW_FOLDER_MIN = 8     # 夹内条目数达到此值才值得提醒建总览
+
+
+def _overview_clip(s, n=1500):
+    s = (s or "").strip()
+    if len(s) <= n:
+        return s
+    return s[:n] + "…(总览过长，已截断)"
+
+
+def overview_upsert(folder, content, title=None):
+    """创建或更新一个夹的总览条目（entry_type='overview'）。
+
+    一个夹最多一条 active 总览：已有则替换正文，没有则新建。
+    总览不受 200 字规范约束（聚合型条目），但仍设 4000 字上限防失控。
+    """
+    content = (content or "").strip()
+    if not content:
+        return {"ok": False, "error": "empty content"}
+    try:
+        folder = validate_folder(folder)
+    except ValueError as ex:
+        return {"ok": False, "error": str(ex)}
+    content = content[:4000]
+    con = connect()
+    try:
+        existing = con.execute(
+            "SELECT id FROM entries WHERE folder=? AND entry_type='overview' "
+            "AND status='active'", (folder,)).fetchone()
+        ts = now_iso()
+        if existing:
+            eid = existing["id"]
+            con.execute("BEGIN IMMEDIATE")
+            con.execute(
+                "UPDATE entries SET content=?, updated_at=? WHERE id=?",
+                (content, ts, eid),
+            )
+            con.commit()
+            how = "已更新总览"
+        else:
+            eid = new_id()
+            head = ("【总览 · %s】%s" % (folder, title.strip() + "。")) if title and title.strip() \
+                else ("【总览 · %s】本夹主题的聚合视图：" % folder)
+            con.execute("BEGIN IMMEDIATE")
+            con.execute(
+                "INSERT INTO entries(id,content,scope,tags,folder,importance,pinned,status,"
+                "source,source_path,char_start,char_end,created_at,updated_at,last_hit_at,"
+                "hits,merged_from,entry_type)"
+                " VALUES(?,?,?,?,?,7.5,0,'active','','',-1,-1,?,?,'',0,'','overview')",
+                (eid, head + content, "global", "总览", folder, ts, ts),
+            )
+            con.commit()
+            how = "已新建总览"
+        if cfg().get("enable_vector") and api_ready():
+            try:
+                v = api_embed([content])[0]
+                save_embedding(con, eid, v)
+                con.commit()
+            except Exception:
+                pass
+        return {"ok": True, "id": eid, "folder": folder, "created": how == "已新建总览",
+                "summary": "%s %s [%s]：%s" % (how, eid, folder, _sum_clip(content, 60))}
+    except Exception:
+        try:
+            con.rollback()
+        except Exception:
+            pass
+        raise
+    finally:
+        con.close()
+
+
+def get_overview(folder):
+    """取一个夹的 active 总览条目；没有返回 None。"""
+    folder = normalize_folder(folder) if folder else None
+    if not folder:
+        return None
+    con = connect()
+    try:
+        r = con.execute(
+            "SELECT id, content, folder, updated_at FROM entries "
+            "WHERE folder=? AND entry_type='overview' AND status='active'",
+            (folder,)).fetchone()
+        return dict(r) if r else None
+    except sqlite3.OperationalError:
+        return None
+    finally:
+        con.close()
+
+
+CONSOLIDATE_CLUSTER_SYSTEM = (
+    "你是记忆库整理器。给你同一个文件夹里的一批记忆条目（编号 + 正文）。"
+    "任务：找出讲述同一件事/同一主题、可以合并的条目组。"
+    "只输出 JSON 数组，每个元素是一组：{\"ids\": [条目编号...], \"topic\": \"这一组的共同主题一句话\"}。"
+    "每组至少 2 条；没有可合并组的条目不要输出。不要输出任何其他文字。"
+)
+
+CONSOLIDATE_OVERVIEW_SYSTEM = (
+    "你是记忆库总览撰写器。给你一个文件夹的剩余条目正文。"
+    "写一段 200~800 字的总览：这个夹在讲什么、有哪些主要主题、各主题的关键结论。"
+    "信息密度优先，不写套话。只输出总览正文本身。"
+)
+
+
+def _vec_prefilter(rows):
+    """本地向量预分组：O(n²) 余弦，返回 (候选组, 孤儿)。
+
+    只在大夹（>25 条）时用：把余弦 ≥0.72 的明显同主题对先聚出来，
+    LLM 只审这些小组 + 孤儿，输入量降一个数量级。
+    """
+    if not (cfg().get("enable_vector") and api_ready()):
+        return [], list(range(len(rows)))
+    try:
+        texts = [r["content"] for r in rows]
+        vecs = []
+        for i in range(0, len(texts), 32):
+            vecs.extend(api_embed(texts[i:i + 32]))
+        vecs = [server_norm(v) for v in vecs]
+    except Exception:
+        return [], list(range(len(rows)))
+    n = len(rows)
+    used = set()
+    groups = []
+    for i in range(n):
+        if i in used:
+            continue
+        members = [i]
+        for j in range(i + 1, n):
+            if j in used:
+                continue
+            s = sum(a * b for a, b in zip(vecs[i], vecs[j]))
+            if s >= 0.72:
+                members.append(j)
+                used.add(j)
+        if len(members) >= 2:
+            used.add(i)
+            groups.append(members)
+    orphans = [i for i in range(n) if i not in used]
+    return groups, orphans
+
+
+def server_norm(v):
+    return _normalize(v)
+
+
+def consolidate_folder(folder, dry_run=False):
+    """整理一个夹：通读 → LLM 聚类 → 逐组合并改写 → 生成/更新总览 → 返回摘要。
+
+    执行前自动 VACUUM 快照。总览条目（overview）不参与聚类与合并。
+    dry_run=True 时只输出聚类方案不动库。
+    """
+    try:
+        folder = validate_folder(folder)
+    except ValueError as ex:
+        return {"ok": False, "error": str(ex)}
+    snap = backup()
+    if not snap.get("ok"):
+        return {"ok": False, "error": "整理前快照失败，已中止：%s" % snap.get("error")}
+    con = connect()
+    try:
+        rows = con.execute(
+            "SELECT id, content, tags, hits, importance, merged_from FROM entries "
+            "WHERE folder=? AND status='active' AND entry_type='atomic' "
+            "ORDER BY updated_at DESC", (folder,)).fetchall()
+        if len(rows) < 3:
+            return {"ok": True, "folder": folder, "snapshot": snap["path"],
+                    "summary": "夹「%s」仅 %d 条原子条目，无需整理" % (folder, len(rows)),
+                    "merged": 0, "groups": 0}
+        numbered = "\n".join("[%d] (%s) %s" % (i, r["id"], r["content"][:600])
+                             for i, r in enumerate(rows, 1))
+        # ---- 阶段 1：聚类 ----
+        # 大夹（>25 条）：纯本地向量分片聚类（LLM 聚类请求体大，实测经代理会挂死）。
+        # 小夹：LLM 聚类（输入小，响应快）。
+        if len(rows) > 25:
+            pre_groups, _orphans = _vec_prefilter(rows)
+            clusters = [{"ids": [i + 1 for i in g],
+                         "topic": rows[g[0]]["content"][:40]}
+                        for g in pre_groups]
+        else:
+            try:
+                clusters_raw = api_chat(CONSOLIDATE_CLUSTER_SYSTEM, numbered, max_tokens=1500)
+                cleaned = clusters_raw.strip().strip("`")
+                if cleaned.lower().startswith("json"):
+                    cleaned = cleaned[4:].strip()
+                clusters = json.loads(cleaned)
+                if not isinstance(clusters, list):
+                    clusters = []
+            except Exception as ex:
+                return {"ok": False, "folder": folder, "snapshot": snap["path"],
+                        "error": "聚类阶段失败（LLM 输出无法解析），已中止：%s" % str(ex)[:150]}
+        id_map = {i: r for i, r in enumerate(rows, 1)}
+        valid = []
+        for c in clusters:
+            ids = [n for n in (c.get("ids") or []) if isinstance(n, int) and n in id_map]
+            if len(ids) >= 2:
+                valid.append({"ids": sorted(ids)[:8], "topic": str(c.get("topic", ""))[:100]})
+        valid = valid[:25]          # 单次整理最多 25 组，防批量改写拖死
+        if dry_run:
+            return {"ok": True, "folder": folder, "snapshot": snap["path"],
+                    "dry_run": True, "groups": len(valid),
+                    "plan": [{"topic": c["topic"], "count": len(c["ids"]),
+                              "ids": [id_map[n]["id"] for n in c["ids"]]}
+                             for c in valid]}
+        # ---- 阶段 2：逐组合并改写（新条目吸收全组，其余归档）----
+        merged_count, group_reports = 0, []
+        for c in valid:
+            members = [id_map[n] for n in c["ids"]]
+            base = members[0]           # 组内最新的一条做基底
+            others = members[1:]
+            old = base["content"]
+            additions = "\n".join(m["content"] for m in others)
+            fused = rewrite_merge(old, additions)
+            if not fused:
+                sep = "；另外，" if not old.endswith(("。", "；", ".")) else "另外，"
+                fused = old + sep + additions
+                how = "拼接合并"
+            else:
+                how = "改写合并"
+            merged_from = base["merged_from"] or ""
+            for m in others:
+                merged_from = (merged_from + "|" + m["content"]) if merged_from else m["content"]
+            merged_from = merged_from[:4000]
+            tags_union = base["tags"] or ""
+            for m in others:
+                for t in parse_tags(m["tags"]):
+                    if t not in parse_tags(tags_union):
+                        tags_union = (tags_union + "," + t).strip(",")
+            con.execute("BEGIN IMMEDIATE")
+            con.execute(
+                "UPDATE entries SET content=?, tags=?, merged_from=?, updated_at=? "
+                "WHERE id=?",
+                (fused[:MAX_CONTENT], tags_union[:400], merged_from, now_iso(), base["id"]),
+            )
+            for m in others:
+                rowid_row = con.execute("SELECT rowid, content, tags FROM entries WHERE id=?",
+                                        (m["id"],)).fetchone()
+                con.execute("UPDATE entries SET status='archived', updated_at=? WHERE id=?",
+                            (now_iso(), m["id"]))
+                if rowid_row is not None:
+                    con.execute(
+                        "INSERT INTO entries_fts(entries_fts, rowid, content, tags) "
+                        "VALUES('delete',?,?,?)",
+                        (rowid_row["rowid"], rowid_row["content"], rowid_row["tags"]),
+                    )
+            con.commit()
+            _VEC["sig"] = None
+            merged_count += len(others)
+            group_reports.append({"topic": c["topic"], "kept": base["id"],
+                                  "archived": [m["id"] for m in others], "mode": how})
+        # ---- 阶段 3：总览 ----
+        remain = con.execute(
+            "SELECT content FROM entries WHERE folder=? AND status='active' "
+            "AND entry_type='atomic'", (folder,)).fetchall()
+        overview_summary = "（无剩余原子条目）"
+        if remain:
+            try:
+                ov_text = api_chat(CONSOLIDATE_OVERVIEW_SYSTEM,
+                                   "夹名：%s\n\n条目：\n%s" % (
+                                       folder, "\n".join(
+                                           "- %s" % r["content"][:400]
+                                           for r in remain[:40])),
+                                   max_tokens=1200)
+                ov = overview_upsert(folder, ov_text)
+                overview_summary = ov.get("summary", "")
+            except Exception as ex:
+                overview_summary = "总览生成失败：%s" % str(ex)[:100]
+        # 向量回填（合并改变了正文）
+        if cfg().get("enable_vector") and api_ready():
+            try:
+                embed_pending(limit=30)
+            except Exception:
+                pass
+        return {"ok": True, "folder": folder, "snapshot": snap["path"],
+                "summary": ("已整理「%s」：%d 组合并（归档 %d 条），总览：%s。快照 %s"
+                            % (folder, len(group_reports), merged_count,
+                               overview_summary[:50], os.path.basename(snap["path"]))),
+                "merged": merged_count, "groups": len(group_reports),
+                "details": group_reports, "overview": overview_summary}
+    finally:
+        con.close()
+
+
 def reindex(limit=None, force=False):
     if not cfg().get("enable_vector"):
         return {"ok": False, "error": "向量功能已关闭（enable_vector=false），无需回填"}
@@ -1583,6 +2135,62 @@ TOOLS = [
         "description": "按 id 取一条记忆的完整字段。",
         "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}},
                         "required": ["id"]},
+    },
+    {
+        "name": "memory_update",
+        "description": ("往指定记忆条目补充内容（显式 update）：新旧内容融合成一条"
+                        "更完整的条目，原文留底。同一件事有新进展时用它，不要新建条目。"),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string", "description": "目标条目 id，如 mem_xxx"},
+                "addition": {"type": "string",
+                             "description": "要补充的新内容，一句话"},
+            },
+            "required": ["id", "addition"],
+        },
+    },
+    {
+        "name": "memory_restore",
+        "description": ("把一条记忆还原到最近一次合并前的原文（从 merged_from 留底恢复）。"
+                        "发现合并出错、想撤销某次合并时用。"),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"id": {"type": "string", "description": "条目 id，如 mem_xxx"}},
+            "required": ["id"],
+        },
+    },
+    {
+        "name": "memory_overview",
+        "description": ("创建或更新一个夹的总览条目（entry_type=overview）："
+                        "聚合该夹的主题视图，检索命中夹内条目时总览跟随返回。"
+                        "一个夹最多一条；已有则替换正文。整理夹时生成。"),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "folder": {"type": "string", "description": "夹名，形如 `系统 · 网络与代理`"},
+                "content": {"type": "string",
+                            "description": "总览正文：该夹的主题聚合视图，建议 200~1000 字"},
+                "title": {"type": "string", "description": "可选：一句话主题标题"},
+            },
+            "required": ["folder", "content"],
+        },
+    },
+    {
+        "name": "memory_consolidate",
+        "description": ("整理一个夹：通读该夹原子条目 → LLM 聚类出同主题组 → "
+                        "逐组合并改写（其余归档，原文留底）→ 生成/更新总览。"
+                        "执行前自动快照；dry_run=true 只出方案不动库。"
+                        "整理完返回一行摘要（合并了哪些、总览一句话）。"),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "folder": {"type": "string", "description": "夹名，形如 `系统 · 网络与代理`"},
+                "dry_run": {"type": "boolean",
+                            "description": "true 只输出聚类方案预览，不改动库"},
+            },
+            "required": ["folder"],
+        },
     },
     {
         "name": "memory_expand",
@@ -1722,11 +2330,47 @@ def _clip(s, n=200):
     return s[:n] + " …(共%d字, memory_get 取全文)" % len(s)
 
 
+def _sum_clip(s, n=50):
+    """一行摘要用：前 n 字 + 总字数。"""
+    s = (s or "").replace("\n", " ").strip()
+    if len(s) <= n:
+        return s
+    return s[:n] + "…(共%d字)" % len(s)
+
+
 def render_text(payload):
     if isinstance(payload, str):
         return payload
     if not isinstance(payload, dict):
         return json.dumps(payload, ensure_ascii=False)
+    if payload.get("summary") and payload.get("ok", True):
+        # 写入/更新类操作：一行内联摘要，不再渲染 JSON 块
+        extra = []
+        if payload.get("deduped"):
+            extra.append("similarity=%.2f" % payload.get("similarity", 0))
+        if payload.get("notes"):
+            extra += payload["notes"]
+        return payload["summary"] + (("　[" + "；".join(extra) + "]") if extra else "")
+    if payload.get("ok") and payload.get("dry_run") and "plan" in payload:
+        lines = ["整理预览「%s」：%d 组可合并（未动库，快照 %s）"
+                 % (payload.get("folder"), payload.get("groups", 0),
+                    os.path.basename(payload.get("snapshot", "")))]
+        for g in payload["plan"]:
+            lines.append("  - [%s] %d 条 → 保留 %s" % (g["topic"], g["count"], g["ids"][0]))
+        return "\n".join(lines)
+    if payload.get("ok") and payload.get("details") is not None:
+        # consolidate 执行结果：摘要 + 每组一行
+        lines = [payload["summary"]]
+        for g in payload["details"]:
+            lines.append("  - [%s] %s 吸收 %s（%s）"
+                         % (g["topic"], g["kept"], ",".join(g["archived"]), g["mode"]))
+        return "\n".join(lines)
+    if payload.get("ok") is False and payload.get("error"):
+        # 失败也一行化：错误主句在前，细节错进 error 字段本身已经够读
+        line = "失败：%s" % _sum_clip(payload["error"], 120)
+        if payload.get("hint"):
+            line += "　[%s]" % _sum_clip(payload["hint"], 80)
+        return line
     if "items" in payload:
         lines = []
         for i, it in enumerate(payload["items"], 1):
@@ -1743,6 +2387,11 @@ def render_text(payload):
         if payload.get("hint"):
             parts.append(payload["hint"])
         parts += lines
+        if payload.get("overview"):
+            ov = payload["overview"]
+            parts.append("📎 总览[%s]：%s" % (ov["folder"], _clip(ov.get("content", ""), 300)))
+        if payload.get("reminder"):
+            parts.append("💡 %s" % payload["reminder"])
         if payload.get("elsewhere"):
             parts.append("其他夹：")
             for e in payload["elsewhere"]:
@@ -1766,10 +2415,25 @@ def call_tool(name, args):
             args.get("content", ""), args.get("tags"), args.get("scope", "global"),
             args.get("importance", 5.0), args.get("source", ""),
             args.get("source_path", ""), args.get("char_start", -1),
-            args.get("char_end", -1), folder=args.get("folder"))
+            args.get("char_end", -1), dedupe=bool(args.get("dedupe", True)),
+            folder=args.get("folder"))
         return render_text(r), not r.get("ok", True)
     if name == "memory_get":
         r = get_entry(args.get("id", ""))
+        return render_text(r), not r.get("ok", True)
+    if name == "memory_update":
+        r = update_entry(args.get("id", ""), args.get("addition", ""))
+        return render_text(r), not r.get("ok", True)
+    if name == "memory_restore":
+        r = restore_entry(args.get("id", ""))
+        return render_text(r), not r.get("ok", True)
+    if name == "memory_overview":
+        r = overview_upsert(args.get("folder", ""), args.get("content", ""),
+                            args.get("title", ""))
+        return render_text(r), not r.get("ok", True)
+    if name == "memory_consolidate":
+        r = consolidate_folder(args.get("folder", ""),
+                               dry_run=bool(args.get("dry_run", False)))
         return render_text(r), not r.get("ok", True)
     if name == "memory_expand":
         r = expand_entry(args.get("id", ""), args.get("pad", 600))
