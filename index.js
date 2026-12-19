@@ -9,7 +9,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 const REMOTE_METHOD_DESCRIPTOR = '@deepseek-ai/dsh-typert-protocol/remote-methods';
-const DEFAULT_DB_PATH = 'F:/【==Altria·GitHub==】/【==个人项目==】/记忆库/memory.db';
+const DEFAULT_DB_PATH = 'F:/【GikF-Agent-Memory】/data/memory.db';
 const CONFIG_PATH = join(homedir(), '.dsh', 'agent-memory.json');
 
 /** Declare one public instance method as a direct Remote endpoint (plain-JS path, no decorators). */
@@ -40,7 +40,7 @@ function nowIso() {
 
 // ---------------------------------------------------------------- folders ---
 // Mirrors server.py:589-664. CHANGE BOTH SIDES TOGETHER: normalize_folder /
-// validate_folder / folder_error live in 【==个人项目==】/记忆库/server.py.
+// validate_folder / folder_error live in data/server.py (this repo).
 
 const FOLDER_SEP = ' \u00b7 ';
 /** Characters that look like the separator dot but are not U+00B7. */
