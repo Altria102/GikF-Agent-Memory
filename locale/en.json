@@ -1,0 +1,29 @@
+{
+  "meta": {
+    "title": "Memory library",
+    "description": "Browse, search and add memories in the local agent-memory store."
+  },
+  "panel": {
+    "entry": "Memory library",
+    "title": "Memory library",
+    "subtitle": "Local agent-memory store",
+    "stats": "{total} memories · {hits} hits · {pinned} pinned",
+    "searchPlaceholder": "Search memories…",
+    "search": "Search",
+    "refresh": "Refresh",
+    "write": "Add memory",
+    "writeTitle": "Add a memory",
+    "contentPlaceholder": "Memory content (one fact, up to about 200 characters)",
+    "tagsPlaceholder": "Tags, comma separated (optional)",
+    "importance": "Importance (0-10)",
+    "save": "Save",
+    "cancel": "Cancel",
+    "empty": "No memories found.",
+    "emptySearch": "No memories match the search.",
+    "error": "Failed to reach the memory store: {message}",
+    "saved": "Memory saved.",
+    "scope": "Scope",
+    "expanded": "Expand",
+    "collapse": "Collapse"
+  }
+}

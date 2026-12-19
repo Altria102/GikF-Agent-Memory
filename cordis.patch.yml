@@ -1,0 +1,5 @@
+- insert:
+    - id: agent-memory-panel
+      name: '@local/agent-memory-panel'
+      config:
+        dbPath: 'F:/【GikF-Agent-Memory】/data/memory.db'

@@ -1,0 +1,29 @@
+{
+  "meta": {
+    "title": "记忆库",
+    "description": "浏览、搜索并写入本地 agent-memory 记忆库。"
+  },
+  "panel": {
+    "entry": "记忆库",
+    "title": "记忆库",
+    "subtitle": "本地 agent-memory 记忆库",
+    "stats": "{total} 条记忆 · {hits} 次命中 · {pinned} 条置顶",
+    "searchPlaceholder": "搜索记忆…",
+    "search": "搜索",
+    "refresh": "刷新",
+    "write": "新增记忆",
+    "writeTitle": "新增一条记忆",
+    "contentPlaceholder": "记忆内容（一个事实，200 字以内）",
+    "tagsPlaceholder": "标签，逗号分隔（可选）",
+    "importance": "重要度（0-10）",
+    "save": "保存",
+    "cancel": "取消",
+    "empty": "暂无记忆。",
+    "emptySearch": "没有匹配的记忆。",
+    "error": "访问记忆库失败：{message}",
+    "saved": "记忆已保存。",
+    "scope": "作用域",
+    "expanded": "展开",
+    "collapse": "收起"
+  }
+}

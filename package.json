@@ -1,0 +1,28 @@
+{
+  "name": "@local/agent-memory-panel",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Memory library panel: browse, search and write the local agent-memory store.",
+  "engines": { "dsh": ">=0.2.0" },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": ["index.js", "client.js", "cordis.patch.yml", "locale/*.json", "icon.svg"],
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "*",
+    "@deepseek-ai/dsh-typert-protocol": "*"
+  },
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": ["@deepseek-ai/dsh-api-gateway"]
+    }
+  }
+}
