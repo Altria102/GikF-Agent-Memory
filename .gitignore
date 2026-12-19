@@ -6,3 +6,5 @@ _tmp/
 data/__pycache__/
 data/backups/
 
+data/*.db
+
